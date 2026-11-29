@@ -31,6 +31,16 @@ export interface Config {
   requestTimeoutMs: number
   /** Probe the editor once at mount and log what answered. */
   preflight: boolean
+  /**
+   * Ask the DSH approval UI before every mutating `unreal_*` tool call.
+   *
+   * This is a `tools/pre-execute` `ask` decision, so the stock approval card
+   * owns the prompt and the audit. Under the `never` approval policy
+   * (`danger-full-access`) the decision is rejected deterministically instead
+   * of prompting; switch the session preset to `workspace-write` or
+   * `read-only` to see the browser popup.
+   */
+  writeApproval: boolean
   /** Maximum operations one history read returns when the caller names no limit. */
   historyLimit: number
   /** Cap on retained operations across all sessions before the oldest are pruned. */
@@ -68,6 +78,9 @@ export const Config: Schema<Config> = Schema.object({
   preflight: Schema.boolean()
     .default(true)
     .description('Probe the editor once at startup and log whether EditorAutomation answered.'),
+  writeApproval: Schema.boolean()
+    .default(true)
+    .description('Ask the DSH approval UI before every mutating unreal_* tool call.'),
   historyLimit: Schema.natural()
     .default(100)
     .description('Operations one history read returns when the caller names no limit.'),

@@ -4,9 +4,9 @@
  * Every tool does four things and nothing else: normalize its arguments, call
  * the EditorAutomation class default object through Remote Control, assert the
  * result struct's `ErrorCode`, record one durable history row, and return a
- * canonical value. Whether a call should be allowed is not decided here —this
- * plugin adds no approval policy of its own; the harness's permission system
- * governs the tools like any other.
+ * canonical value. Whether a call should be allowed is decided by the separate
+ * `write-gate.ts` listener through DSH's tool pipeline; this file only exposes
+ * the owned tool names that gate classifies.
  *
  * The result structs are mirrored faithfully (`kit/types.ts`), including the
  * nested-JSON-text convention: `ValueJson`, `ParametersJson`, `OldValueJson`,

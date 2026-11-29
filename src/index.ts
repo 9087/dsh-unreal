@@ -3,8 +3,9 @@
  *
  * Wires four things together and nothing else: one EditorAutomation HTTP client, the
  * durable call-history store, the read-only history channel the sidebar panel
- * uses, and the tool surface. The plugin adds no approval policy of its own —
- * the harness's permission system governs the tools like any other.
+ * uses, and the tool surface. The only permission contribution is a
+ * `tools/pre-execute` write gate, which delegates the actual decision to DSH's
+ * approval seam.
  *
  * @module dsh-unreal
  */
@@ -20,6 +21,7 @@ import { SchemaCache } from './schema-cache.ts'
 import { UnrealStore } from './store.ts'
 import { registerTools } from './tools.ts'
 import { TranslationCache } from './translations.ts'
+import { registerWriteApproval } from './write-gate.ts'
 
 /** Cordis plugin name. */
 export const name = 'unreal'
@@ -97,6 +99,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     now: () => Date.now(),
     warn: line => { ctx.logger.warn(line) },
   })
+
+  // The gate is a tools/pre-execute listener, not a tool body callback: DSH's
+  // own pipeline resolves `ask` through ctx.approval, so the session's approval
+  // policy, browser popup, audit pair, and fail-closed handling all stay owned
+  // by the harness rather than this plugin.
+  if (resolved.writeApproval) registerWriteApproval(ctx)
 
   // Advisory liveness probe at mount: puts the answer in the host log without
   // ever being able to fail the mount or delay a tool call. A missing editor is

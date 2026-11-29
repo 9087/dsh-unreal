@@ -267,6 +267,7 @@ reads the session list's selection for hosts that compose it differently.
 | `passphrase` | — | Plaintext passphrase; sent as the MD5 hex the Engine compares |
 | `requestTimeoutMs` | `30000` | Per-request budget |
 | `preflight` | `true` | Probe `Ping` once at mount and log the answer |
+| `writeApproval` | `true` | Ask the DSH approval UI before every mutating `unreal_*` tool call |
 | `historyLimit` | `100` | Rows one history read returns when the caller names no limit |
 | `maxRetainedOperations` | `500` | Retained rows across all sessions |
 | `snapshotMaxChars` | `4000` | Cap on one stored params/result payload |
@@ -277,6 +278,43 @@ reads the session list's selection for hosts that compose it differently.
 
 `DSH_UNREAL_BASE_URL` overrides `baseUrl` when set (the seam the e2e suite uses
 to point the transport at a stand-in endpoint).
+
+## Write approval gate
+
+With `writeApproval: true` (the default), every tool that can change editor,
+asset, Blueprint, UMG, material, or PIE state asks the DSH approval UI first.
+Read tools (`unreal_get_*`, `unreal_list_*`, screenshots, asset loads) pass
+through. New tools are gated by default until they are explicitly classified as
+read-only.
+
+`unreal_call_function` and `unreal_call_functions` are also gated
+unconditionally: their target function is arbitrary, so their write potential
+cannot be inferred from the tool name alone. This is the safe default; the
+cost is that a generic read call also asks once.
+
+The gate is a `tools/pre-execute` waterfall decision, not a custom popup:
+
+```text
+unreal_save_blueprint
+  → tools/pre-execute  { kind: 'ask', displayReason }
+  → ctx.approval.request
+  → browser approval card  Allow / Reject
+  → allowed-once: body runs; rejected/cancelled/unavailable: body never runs
+```
+
+That keeps DSH's own approval policy, audit events, keyboard handling, and
+fail-closed behavior in charge. The trade-off is DSH's current policy limit:
+approval is **one-shot** — there is no "always allow" grant.
+
+The session's permission preset decides whether a prompt appears:
+
+| Preset | Approval policy | Gate behavior |
+| --- | --- | --- |
+| `workspace-write` / `read-only` | `ask` | Popup appears; Allow lets that one call through |
+| `danger-full-access` | `never` | No popup; every gated call is rejected automatically |
+
+So switching to `workspace-write` (or temporarily `read-only`) is required to
+see the DSH approval card. Set `writeApproval: false` to opt out of this gate.
 
 ## Install
 
