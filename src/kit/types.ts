@@ -26,6 +26,7 @@ export const EDITOR_AUTOMATION_LIBRARIES = {
   asset: '/Script/EditorAutomation.Default__EditorAutomationAssetLibrary',
   umg: '/Script/EditorAutomation.Default__EditorAutomationUMGLibrary',
   umgEditor: '/Script/EditorAutomation.Default__EditorAutomationUMGEditorLibrary',
+  material: '/Script/EditorAutomation.Default__EditorAutomationMaterialLibrary',
 } as const
 
 /** Remote Control's object-call route. */

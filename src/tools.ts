@@ -166,6 +166,20 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_add_umg_widget',
   'unreal_wrap_umg_widget',
   'unreal_replace_umg_widget',
+  'unreal_get_widget_animations',
+  'unreal_get_widget_animation_tracks',
+  'unreal_create_widget_animation',
+  'unreal_delete_widget_animation',
+  'unreal_add_widget_animation_track',
+  'unreal_add_widget_animation_keyframe',
+  'unreal_add_widget_animation_material_track',
+  'unreal_add_widget_animation_material_keyframe',
+  'unreal_create_material',
+  'unreal_create_material_instance',
+  'unreal_add_material_expression',
+  'unreal_connect_material_expressions',
+  'unreal_connect_material_property',
+  'unreal_recompile_material',
   'unreal_remove_umg_widget',
   'unreal_rename_umg_widget',
   'unreal_reparent_umg_widget',
@@ -1830,7 +1844,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     name: 'unreal_set_tool_groups',
     description: 'Enable or disable optional EditorAutomation tool groups for this agent. Call with groups=[umg], enabled=true before UMG work; UMG tools stay invisible while disabled.',
     parameters: {
-      groups: { type: 'array', required: true, description: 'Tool groups to change.', items: { type: 'string', enum: ['umg', 'umg_editor'] } },
+      groups: { type: 'array', required: true, description: 'Tool groups to change.', items: { type: 'string', enum: ['umg', 'umg_editor', 'material_editor'] } },
       enabled: { type: 'boolean', required: true, description: 'true enables, false disables.' },
     },
     output: {
@@ -3868,6 +3882,389 @@ ctx.tools.register(defineTool({
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
   ctx.tools.register(defineTool({
+    name: 'unreal_get_widget_animations',
+    description: 'List the animations authored by a WidgetBlueprint: name, display label, playback range, track count and binding count.',
+    parameters: {
+      widgetBlueprintPath: { type: 'string', required: true, description: 'WidgetBlueprint asset path.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const widgetBlueprintPath = requiredString(args.widgetBlueprintPath, 'widgetBlueprintPath')
+      return await audited(deps, exec, { tool: 'unreal_get_widget_animations', params: { widgetBlueprintPath } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'GetWidgetAnimations', { WidgetBlueprintPath: widgetBlueprintPath })
+        const animations = Array.isArray(result.payload) ? result.payload : []
+        return { value: { animations }, resultSummary: `${animations.length} animation${animations.length === 1 ? '' : 's'}` }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_get_widget_animation_tracks',
+    description: 'List the tracks and key counts inside one WidgetBlueprint animation.',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      return await audited(deps, exec, { tool: 'unreal_get_widget_animation_tracks', params: { animation } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'GetWidgetAnimationTracks', { Animation: animation })
+        const tracks = Array.isArray(result.payload) ? result.payload : []
+        return { value: { tracks }, resultSummary: `${tracks.length} track${tracks.length === 1 ? '' : 's'}` }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_create_widget_animation',
+    description: 'Create a WidgetBlueprint animation. StartTime/EndTime are seconds; the default display rate is 20 fps.',
+    parameters: {
+      widgetBlueprintPath: { type: 'string', required: true, description: 'WidgetBlueprint asset path.' },
+      animationName: { type: 'string', required: true, description: 'Unique animation name.' },
+      startTime: { type: 'number', description: 'Start time in seconds; default 0.' },
+      endTime: { type: 'number', description: 'End time in seconds; default 5.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `created animation ${value.animationPath}` }],
+    },
+    async execute(args, exec) {
+      const widgetBlueprintPath = requiredString(args.widgetBlueprintPath, 'widgetBlueprintPath')
+      const animationName = requiredString(args.animationName, 'animationName')
+      const startTime = typeof args.startTime === 'number' ? args.startTime : 0
+      const endTime = typeof args.endTime === 'number' ? args.endTime : 5
+      return await audited(deps, exec, { tool: 'unreal_create_widget_animation', params: { widgetBlueprintPath, animationName, startTime, endTime } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'CreateWidgetAnimation', {
+          WidgetBlueprintPath: widgetBlueprintPath,
+          AnimationName: animationName,
+          StartTime: startTime,
+          EndTime: endTime,
+        })
+        const animationPath = typeof result.payload === 'string' ? result.payload : ''
+        if (animationPath === '') {
+          throw new KitError('editorautomation/CreateWidgetAnimationFailed', 'CreateWidgetAnimation returned no animation path.', { functionName: 'CreateWidgetAnimation' })
+        }
+        return { value: { animationPath }, resultSummary: 'animation created' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_delete_widget_animation',
+    description: 'Delete one WidgetBlueprint animation.',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'animation deleted' }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      return await audited(deps, exec, { tool: 'unreal_delete_widget_animation', params: { animation } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'DeleteWidgetAnimation', { Animation: animation })
+        return { value: { success: true }, resultSummary: 'animation deleted' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_widget_animation_track',
+    description: 'Add a scalar (float/double) property track for a widget in an animation, e.g. RenderOpacity.',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+      widget: { type: 'string', required: true, description: 'Template widget object path.' },
+      propertyName: { type: 'string', required: true, description: 'Scalar property name, e.g. RenderOpacity.' },
+      propertyPath: { type: 'string', description: 'Optional property path; defaults to propertyName.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'animation track added' }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      const widget = requiredString(args.widget, 'widget')
+      const propertyName = requiredString(args.propertyName, 'propertyName')
+      const propertyPath = typeof args.propertyPath === 'string' ? args.propertyPath : ''
+      return await audited(deps, exec, { tool: 'unreal_add_widget_animation_track', params: { animation, widget, propertyName, propertyPath } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'AddWidgetAnimationTrack', {
+          Animation: animation,
+          Widget: widget,
+          PropertyName: propertyName,
+          PropertyPath: propertyPath,
+        })
+        return { value: { success: true }, resultSummary: 'animation track added' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_widget_animation_keyframe',
+    description: 'Add a scalar keyframe to an animation. Creates the property track when it does not exist; Time is in seconds.',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+      widget: { type: 'string', required: true, description: 'Template widget object path.' },
+      propertyName: { type: 'string', required: true, description: 'Scalar property name, e.g. RenderOpacity.' },
+      propertyPath: { type: 'string', description: 'Optional property path; defaults to propertyName.' },
+      time: { type: 'number', required: true, description: 'Key time in seconds.' },
+      value: { type: 'number', required: true, description: 'Scalar key value.' },
+      linear: { type: 'boolean', description: 'Use linear interpolation; default cubic/auto.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'animation keyframe added' }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      const widget = requiredString(args.widget, 'widget')
+      const propertyName = requiredString(args.propertyName, 'propertyName')
+      const propertyPath = typeof args.propertyPath === 'string' ? args.propertyPath : ''
+      const time = typeof args.time === 'number' ? args.time : 0
+      const value = typeof args.value === 'number' ? args.value : 0
+      const linear = args.linear === true
+      return await audited(deps, exec, { tool: 'unreal_add_widget_animation_keyframe', params: { animation, widget, propertyName, propertyPath, time, value, linear } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'AddWidgetAnimationKeyframe', {
+          Animation: animation,
+          Widget: widget,
+          PropertyName: propertyName,
+          PropertyPath: propertyPath,
+          TimeSeconds: time,
+          Value: value,
+          bLinear: linear,
+        })
+        return { value: { success: true }, resultSummary: 'animation keyframe added' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_widget_animation_material_track',
+    description: 'Add a material scalar-parameter track to a WidgetBlueprint animation. The widget must have a material brush (Image/Button/Border).',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+      widget: { type: 'string', required: true, description: 'Template widget object path.' },
+      parameterName: { type: 'string', required: true, description: 'Material scalar parameter name, e.g. Dissolve.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'material animation track added' }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      const widget = requiredString(args.widget, 'widget')
+      const parameterName = requiredString(args.parameterName, 'parameterName')
+      return await audited(deps, exec, { tool: 'unreal_add_widget_animation_material_track', params: { animation, widget, parameterName } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'AddWidgetAnimationMaterialTrack', {
+          Animation: animation,
+          Widget: widget,
+          ParameterName: parameterName,
+        })
+        return { value: { success: true }, resultSummary: 'material animation track added' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_widget_animation_material_keyframe',
+    description: 'Add a scalar key to a widget material-parameter track; creates the material track when it does not exist. Time is in seconds.',
+    parameters: {
+      animation: { type: 'string', required: true, description: 'UWidgetAnimation object path.' },
+      widget: { type: 'string', required: true, description: 'Template widget object path.' },
+      parameterName: { type: 'string', required: true, description: 'Material scalar parameter name, e.g. Dissolve.' },
+      time: { type: 'number', required: true, description: 'Key time in seconds.' },
+      value: { type: 'number', required: true, description: 'Scalar parameter value.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'material animation keyframe added' }],
+    },
+    async execute(args, exec) {
+      const animation = requiredString(args.animation, 'animation')
+      const widget = requiredString(args.widget, 'widget')
+      const parameterName = requiredString(args.parameterName, 'parameterName')
+      const time = typeof args.time === 'number' ? args.time : 0
+      const value = typeof args.value === 'number' ? args.value : 0
+      return await audited(deps, exec, { tool: 'unreal_add_widget_animation_material_keyframe', params: { animation, widget, parameterName, time, value } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.umgEditor, 'AddWidgetAnimationMaterialKeyframe', {
+          Animation: animation,
+          Widget: widget,
+          ParameterName: parameterName,
+          TimeSeconds: time,
+          Value: value,
+        })
+        return { value: { success: true }, resultSummary: 'material animation keyframe added' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_create_material',
+    description: 'Create an empty Material asset and return its object path.',
+    parameters: {
+      assetPath: { type: 'string', required: true, description: 'New Material asset path, e.g. /Game/Materials/M_Dissolve.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `created material ${value.materialPath}` }],
+    },
+    async execute(args, exec) {
+      const assetPath = requiredString(args.assetPath, 'assetPath')
+      return await audited(deps, exec, { tool: 'unreal_create_material', params: { assetPath } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'CreateMaterial', { AssetPath: assetPath })
+        const materialPath = typeof result.payload === 'string' ? result.payload : ''
+        if (materialPath === '') {
+          throw new KitError('editorautomation/CreateMaterialFailed', 'CreateMaterial returned no material path.', { functionName: 'CreateMaterial' })
+        }
+        return { value: { materialPath }, resultSummary: 'material created' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_create_material_instance',
+    description: 'Create a Material Instance Constant from a parent material.',
+    parameters: {
+      assetPath: { type: 'string', required: true, description: 'New Material Instance asset path.' },
+      parentMaterialPath: { type: 'string', required: true, description: 'Parent material object path.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `created material instance ${value.instancePath}` }],
+    },
+    async execute(args, exec) {
+      const assetPath = requiredString(args.assetPath, 'assetPath')
+      const parentMaterialPath = requiredString(args.parentMaterialPath, 'parentMaterialPath')
+      return await audited(deps, exec, { tool: 'unreal_create_material_instance', params: { assetPath, parentMaterialPath } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'CreateMaterialInstance', {
+          AssetPath: assetPath,
+          ParentMaterialPath: parentMaterialPath,
+        })
+        const instancePath = typeof result.payload === 'string' ? result.payload : ''
+        if (instancePath === '') {
+          throw new KitError('editorautomation/CreateMaterialInstanceFailed', 'CreateMaterialInstance returned no path.', { functionName: 'CreateMaterialInstance' })
+        }
+        return { value: { instancePath }, resultSummary: 'material instance created' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_material_expression',
+    description: 'Add one material expression node to a Material and return its object path.',
+    parameters: {
+      materialPath: { type: 'string', required: true, description: 'Material asset path.' },
+      expressionClassPath: { type: 'string', required: true, description: 'Material expression class path, e.g. /Script/Engine.MaterialExpressionTextureSample.' },
+      nodePosX: { type: 'number', description: 'Node X position; default 0.' },
+      nodePosY: { type: 'number', description: 'Node Y position; default 0.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `created expression ${value.expressionPath}` }],
+    },
+    async execute(args, exec) {
+      const materialPath = requiredString(args.materialPath, 'materialPath')
+      const expressionClassPath = requiredString(args.expressionClassPath, 'expressionClassPath')
+      const nodePosX = typeof args.nodePosX === 'number' ? args.nodePosX : 0
+      const nodePosY = typeof args.nodePosY === 'number' ? args.nodePosY : 0
+      return await audited(deps, exec, { tool: 'unreal_add_material_expression', params: { materialPath, expressionClassPath, nodePosX, nodePosY } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'AddMaterialExpression', {
+          MaterialPath: materialPath,
+          ExpressionClassPath: expressionClassPath,
+          NodePosX: nodePosX,
+          NodePosY: nodePosY,
+        })
+        const expressionPath = typeof result.payload === 'string' ? result.payload : ''
+        if (expressionPath === '') {
+          throw new KitError('editorautomation/AddMaterialExpressionFailed', 'AddMaterialExpression returned no expression path.', { functionName: 'AddMaterialExpression' })
+        }
+        return { value: { expressionPath }, resultSummary: 'material expression added' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_connect_material_expressions',
+    description: 'Connect one material expression output to another expression input.',
+    parameters: {
+      fromExpressionPath: { type: 'string', required: true, description: 'Source expression object path.' },
+      fromOutputName: { type: 'string', description: 'Output pin name; empty uses the first output.' },
+      toExpressionPath: { type: 'string', required: true, description: 'Target expression object path.' },
+      toInputName: { type: 'string', description: 'Input pin name; empty uses the first input.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'material expressions connected' }],
+    },
+    async execute(args, exec) {
+      const fromExpressionPath = requiredString(args.fromExpressionPath, 'fromExpressionPath')
+      const fromOutputName = typeof args.fromOutputName === 'string' ? args.fromOutputName : ''
+      const toExpressionPath = requiredString(args.toExpressionPath, 'toExpressionPath')
+      const toInputName = typeof args.toInputName === 'string' ? args.toInputName : ''
+      return await audited(deps, exec, { tool: 'unreal_connect_material_expressions', params: { fromExpressionPath, fromOutputName, toExpressionPath, toInputName } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'ConnectMaterialExpressions', {
+          FromExpressionPath: fromExpressionPath,
+          FromOutputName: fromOutputName,
+          ToExpressionPath: toExpressionPath,
+          ToInputName: toInputName,
+        })
+        return { value: { success: true }, resultSummary: 'material expressions connected' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_connect_material_property',
+    description: 'Connect a material expression output to a material property (EMaterialProperty numeric value, e.g. 0=Emissive, 1=Opacity, 2=OpacityMask).',
+    parameters: {
+      fromExpressionPath: { type: 'string', required: true, description: 'Source expression object path.' },
+      fromOutputName: { type: 'string', description: 'Output pin name; empty uses the first output.' },
+      property: { type: 'number', required: true, description: 'EMaterialProperty value.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'material property connected' }],
+    },
+    async execute(args, exec) {
+      const fromExpressionPath = requiredString(args.fromExpressionPath, 'fromExpressionPath')
+      const fromOutputName = typeof args.fromOutputName === 'string' ? args.fromOutputName : ''
+      const property = typeof args.property === 'number' ? args.property : 0
+      return await audited(deps, exec, { tool: 'unreal_connect_material_property', params: { fromExpressionPath, fromOutputName, property } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'ConnectMaterialProperty', {
+          FromExpressionPath: fromExpressionPath,
+          FromOutputName: fromOutputName,
+          Property: property,
+        })
+        return { value: { success: true }, resultSummary: 'material property connected' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_recompile_material',
+    description: 'Recompile a Material and its dependent material instances.',
+    parameters: {
+      materialPath: { type: 'string', required: true, description: 'Material asset path.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'material recompiled' }],
+    },
+    async execute(args, exec) {
+      const materialPath = requiredString(args.materialPath, 'materialPath')
+      return await audited(deps, exec, { tool: 'unreal_recompile_material', params: { materialPath } }, async () => {
+        await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.material, 'RecompileMaterial', { MaterialPath: materialPath })
+        return { value: { success: true }, resultSummary: 'material recompiled' }
+      })
+    },
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
+
+  ctx.tools.register(defineTool({
     name: 'unreal_rename_umg_widget',
     description: 'Rename one template widget and return its new object path.',
     parameters: {
@@ -3981,6 +4378,7 @@ const EDITOR_AUTOMATION_LIBRARIES = {
   asset: '/Script/EditorAutomation.Default__EditorAutomationAssetLibrary',
   umg: '/Script/EditorAutomation.Default__EditorAutomationUMGLibrary',
   umgEditor: '/Script/EditorAutomation.Default__EditorAutomationUMGEditorLibrary',
+  material: '/Script/EditorAutomation.Default__EditorAutomationMaterialLibrary',
 } as const
 
 /** Nested-JSON payload of one EditorAutomation call plus its raw text and Type. */

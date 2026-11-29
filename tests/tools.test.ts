@@ -163,17 +163,27 @@ function result(overrides: Record<string, unknown>): Record<string, unknown> {
 }
 
 describe('registerTools', () => {
-  it('registers exactly the ninety-four EditorAutomation tools', () => {
+  it('registers exactly the one hundred EditorAutomation tools', () => {
     const tools = new Map<string, ToolDef>()
     const store = new RecordingStore()
     registerTools(fakeHost(tools), makeDeps(kitFetch([{}]), store))
 
     assert.deepEqual([...tools.keys()].sort(), [...OWNED_TOOLS].sort())
-    assert.equal(tools.size, 94)
+    assert.equal(tools.size, 108)
     assert.ok(tools.has('unreal_get_editor_info'))
     assert.ok(tools.has('unreal_send_key'))
     assert.ok(tools.has('unreal_wrap_umg_widget'))
     assert.ok(tools.has('unreal_replace_umg_widget'))
+    assert.ok(tools.has('unreal_get_widget_animations'))
+    assert.ok(tools.has('unreal_get_widget_animation_tracks'))
+    assert.ok(tools.has('unreal_create_widget_animation'))
+    assert.ok(tools.has('unreal_add_widget_animation_track'))
+    assert.ok(tools.has('unreal_add_widget_animation_material_track'))
+    assert.ok(tools.has('unreal_add_widget_animation_material_keyframe'))
+    assert.ok(tools.has('unreal_create_material'))
+    assert.ok(tools.has('unreal_add_material_expression'))
+    assert.ok(tools.has('unreal_connect_material_property'))
+    assert.ok(tools.has('unreal_recompile_material'))
     assert.ok(tools.has('unreal_widget_click'))
     assert.ok(tools.has('unreal_get_list_view_info'))
     assert.ok(tools.has('unreal_capture_widget_screenshot'))
