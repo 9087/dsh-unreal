@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { OWNED_TOOLS } from '../src/tools.ts'
-import { isWriteTool, READ_ONLY_TOOLS, writeApprovalDecision } from '../src/write-gate.ts'
+import {
+  isWriteTool,
+  READ_ONLY_TOOLS,
+  writeApprovalDecision,
+  writeApprovalForPolicy,
+} from '../src/write-gate.ts'
 
 describe('write gate classification', () => {
   it('asks before save/compile/edit/generic call tools', () => {
@@ -37,6 +42,13 @@ describe('write gate classification', () => {
       assert.equal(isWriteTool(toolName), false, toolName)
       assert.equal(writeApprovalDecision(toolName), undefined, toolName)
     }
+  })
+
+  it('defers to DSH full access and asks only under the ask policy', () => {
+    assert.equal(writeApprovalForPolicy('unreal_save_blueprint', 'never'), undefined)
+    assert.equal(writeApprovalForPolicy('unreal_save_blueprint', undefined)?.kind, 'ask')
+    assert.equal(writeApprovalForPolicy('unreal_save_blueprint', 'ask')?.kind, 'ask')
+    assert.equal(writeApprovalForPolicy('unreal_get_property_value', 'ask'), undefined)
   })
 
   it('classifies every owned tool as either read-only or gated', () => {

@@ -9,8 +9,9 @@
  *
  * Under the `ask` approval policy the browser takes over the composer with the
  * usual Allow / Reject card. Under `never` (the `danger-full-access` preset)
- * the same decision resolves `rejected` without a prompt, so a write tool call
- * is denied deterministically.
+ * DSH has explicitly chosen not to ask, so this listener defers to
+ * `next()` and the write runs: the plugin never turns full access into a
+ * hidden denial.
  *
  * @module dsh-unreal/write-gate
  */
@@ -112,6 +113,53 @@ export function writeApprovalDecision(toolName: string): PreToolDecision | undef
   }
 }
 
+/** Minimal shape of the permission-presets service, kept structural for optional composition. */
+interface PermissionPresetsLike {
+  current(session: unknown): string
+  resolve(name: string): { approval?: 'ask' | 'never' | undefined }
+}
+
+/**
+ * Read the effective DSH approval policy for one call, when the deployment
+ * composes the permission-presets service.
+ *
+ * @param ctx - plugin context.
+ * @param session - the calling agent's session, if any.
+ * @returns `ask`, `never`, or undefined when the policy cannot be resolved.
+ */
+export function approvalPolicyOf(ctx: Context, session: unknown): 'ask' | 'never' | undefined {
+  if (session === undefined || session === null) return undefined
+  const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+  if (typeof get !== 'function') return undefined
+  try {
+    const presets = get.call(ctx, 'permissionPresets') as PermissionPresetsLike | undefined
+    if (presets === undefined || presets === null) return undefined
+    const preset = presets.current(session)
+    const spec = presets.resolve(preset)
+    return spec.approval
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Decide whether one write call should ask under a resolved DSH policy.
+ *
+ * @param toolName - the tool name from the pending execution.
+ * @param policy - the effective DSH approval policy, when known.
+ * @returns the `ask` decision only when the policy is `ask`; undefined otherwise.
+ */
+export function writeApprovalForPolicy(
+  toolName: string,
+  policy: 'ask' | 'never' | undefined,
+): PreToolDecision | undefined {
+  // A missing policy is not permission to write: ask, and let the approval
+  // seam fail closed if no answerer is composed. Only an explicit `never`
+  // (danger-full-access) defers to the body.
+  if (policy === 'never') return undefined
+  return writeApprovalDecision(toolName)
+}
+
 /**
  * Install the write gate on the plugin context.
  *
@@ -123,7 +171,8 @@ export function writeApprovalDecision(toolName: string): PreToolDecision | undef
  */
 export function registerWriteApproval(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const decision = writeApprovalDecision(exec.name)
+    const policy = approvalPolicyOf(ctx, exec.agent?.session)
+    const decision = writeApprovalForPolicy(exec.name, policy)
     return decision ?? next()
   })
 }

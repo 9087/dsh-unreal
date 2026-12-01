@@ -169,7 +169,7 @@ describe('registerTools', () => {
     registerTools(fakeHost(tools), makeDeps(kitFetch([{}]), store))
 
     assert.deepEqual([...tools.keys()].sort(), [...OWNED_TOOLS].sort())
-    assert.equal(tools.size, 108)
+    assert.equal(tools.size, 110)
     assert.ok(tools.has('unreal_get_editor_info'))
     assert.ok(tools.has('unreal_send_key'))
     assert.ok(tools.has('unreal_wrap_umg_widget'))
@@ -181,6 +181,8 @@ describe('registerTools', () => {
     assert.ok(tools.has('unreal_add_widget_animation_material_track'))
     assert.ok(tools.has('unreal_add_widget_animation_material_keyframe'))
     assert.ok(tools.has('unreal_create_material'))
+    assert.ok(tools.has('unreal_import_texture'))
+    assert.ok(tools.has('unreal_import_font'))
     assert.ok(tools.has('unreal_add_material_expression'))
     assert.ok(tools.has('unreal_connect_material_property'))
     assert.ok(tools.has('unreal_recompile_material'))

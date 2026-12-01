@@ -9,7 +9,7 @@ typed **Details** view.
 
 The Unreal side is harness-agnostic — see
 `<YourProject>/Plugins/EditorAutomation` (`EditorAutomationLibrary.h`, `README.md`). This
-package is the DSH adapter: it exposes 108 `unreal_*` tools (core reflection,
+package is the DSH adapter: it exposes 110 `unreal_*` tools (core reflection,
 PIE lifecycle/input/screenshot, editor diagnostics, Blueprint graph authoring,
 Blueprint/level/asset helpers, optional UMG design-time groups, and a Material
 Editor group with UMG material-parameter animation). **Every tool reaches
@@ -28,7 +28,7 @@ is recorded with typed Details so the user can review what the agent did.
 
 | Surface | What it is |
 | --- | --- |
-| 108 model tools | core: `unreal_ping`, `unreal_get_editor_info`, `unreal_get_enum_info`, `unreal_get_struct_info`, `unreal_get_class_info`, `unreal_get_function_info`, `unreal_get_object_class`, `unreal_get_property_type`, `unreal_get_property_value`, `unreal_set_property_value`, `unreal_call_function`, `unreal_call_functions` (one-round-trip batch), `unreal_send_key`, `unreal_screenshot` (PIE game viewport or editor window), `unreal_get_recent_log` (in-memory editor diagnostics); Blueprint 6 + Blueprint-graph 16 + Level 6 + Asset 6 helpers; UMG runtime 6, UMG design-time 21, UMG material animation 2 and Material Editor 6 tools in the optional `umg` / `umg_editor` / `material_editor` groups (see `unreal_set_tool_groups`). All of them call through `CallFunction`. |
+| 110 model tools | core: `unreal_ping`, `unreal_get_editor_info`, `unreal_get_enum_info`, `unreal_get_struct_info`, `unreal_get_class_info`, `unreal_get_function_info`, `unreal_get_object_class`, `unreal_get_property_type`, `unreal_get_property_value`, `unreal_set_property_value`, `unreal_call_function`, `unreal_call_functions` (one-round-trip batch), `unreal_send_key`, `unreal_screenshot` (PIE game viewport or editor window), `unreal_get_recent_log` (in-memory editor diagnostics); Blueprint 6 + Blueprint-graph 16 + Level 6 + Asset 8 helpers; UMG runtime 6, UMG design-time 21, UMG material animation 2 and Material Editor 6 tools in the optional `umg` / `umg_editor` / `material_editor` groups (see `unreal_set_tool_groups`). All of them call through `CallFunction`. |
 | Reflection schema cache | `Get*Info` answers cached in memory (TTL + single flight + bounded), so display/schema lookups are not re-fetched per call |
 | Object→class cache | `GetObjectClass` answers cached per object path, so a level instance is typed once and reused |
 | Durable history | One record per call in the `dsh_unreal` storage domain, with the typed Details embedded in the record |
@@ -311,10 +311,11 @@ The session's permission preset decides whether a prompt appears:
 | Preset | Approval policy | Gate behavior |
 | --- | --- | --- |
 | `workspace-write` / `read-only` | `ask` | Popup appears; Allow lets that one call through |
-| `danger-full-access` | `never` | No popup; every gated call is rejected automatically |
+| `danger-full-access` | `never` | No prompt; the gate defers to DSH and the write runs |
 
-So switching to `workspace-write` (or temporarily `read-only`) is required to
-see the DSH approval card. Set `writeApproval: false` to opt out of this gate.
+The gate reads the session's effective preset through `ctx.permissionPresets`:
+full access is not silently turned into a denial. Set `writeApproval: false`
+to disable the gate entirely.
 
 ## Install
 

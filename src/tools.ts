@@ -157,6 +157,8 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_does_asset_exist',
   'unreal_load_asset',
   'unreal_unload_asset',
+  'unreal_import_texture',
+  'unreal_import_font',
   'unreal_create_widget_blueprint',
   'unreal_add_root_widget',
   'unreal_get_umg_widget_tree',
@@ -3482,7 +3484,92 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-    ctx.tools.register(defineTool({
+  ctx.tools.register(defineTool({
+    name: 'unreal_import_texture',
+    description:
+      'Import one texture file from disk into a /Game content directory through the engine asset import pipeline. Returns the imported asset object paths; extension selects the factory (PNG/TGA/JPG/EXR/...).',
+    parameters: {
+      sourceFilePath: { type: 'string', required: true, description: 'Absolute PNG/TGA/JPG/EXR path on disk.' },
+      destinationPath: { type: 'string', required: true, description: 'Target /Game content directory, e.g. /Game/EditorAutomationSmoke/Textures.' },
+      destinationName: { type: 'string', description: 'Optional asset name; defaults to the source filename without extension.' },
+      replaceExisting: { type: 'boolean', description: 'Overwrite an existing asset with the same name; default false.' },
+      save: { type: 'boolean', description: 'Save the imported package immediately; default false.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => {
+        const importedPaths = Array.isArray(value.importedPaths) ? value.importedPaths.map(String) : []
+        return [{ type: 'text', text: `imported ${importedPaths.join(', ')}` }]
+      },
+    },
+    async execute(args, exec) {
+      const sourceFilePath = requiredString(args.sourceFilePath, 'sourceFilePath')
+      const destinationPath = requiredString(args.destinationPath, 'destinationPath')
+      const destinationName = typeof args.destinationName === 'string' ? args.destinationName : ''
+      const replaceExisting = args.replaceExisting === true
+      const save = args.save === true
+      return await audited(deps, exec, { tool: 'unreal_import_texture', params: { sourceFilePath, destinationPath, destinationName, replaceExisting, save } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.asset, 'ImportTexture', {
+          SourceFilePath: sourceFilePath,
+          DestinationPath: destinationPath,
+          DestinationName: destinationName,
+          bReplaceExisting: replaceExisting,
+          bSave: save,
+        })
+        const importedPaths = Array.isArray(result.payload) ? result.payload.map(String) : []
+        if (importedPaths.length === 0) {
+          throw new KitError('editorautomation/ImportTextureFailed', 'ImportTexture returned no imported asset paths.', {
+            functionName: 'ImportTexture',
+            hint: 'Check the source path and destination directory; read unreal_get_recent_log for the engine reason.',
+          })
+        }
+        return { value: { importedPaths }, resultSummary: `${importedPaths.length} texture${importedPaths.length === 1 ? '' : 's'} imported` }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_import_font',
+    description:
+      'Import one TTF/OTF font file and create a runtime UFont asset (FontFace + composite font) usable by UMG TextBlock fonts. Returns the Font asset path.',
+    parameters: {
+      sourceFilePath: { type: 'string', required: true, description: 'Absolute TTF/OTF path on disk.' },
+      destinationPath: { type: 'string', required: true, description: 'Target /Game content directory, e.g. /Game/UI/Fonts.' },
+      fontName: { type: 'string', required: true, description: 'New Font asset name, e.g. DSEG7ClassicBold.' },
+      replaceExisting: { type: 'boolean', description: 'Replace an existing asset with the same name; default false.' },
+      save: { type: 'boolean', description: 'Save the font package immediately; default true.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `imported font ${value.fontPath}` }],
+    },
+    async execute(args, exec) {
+      const sourceFilePath = requiredString(args.sourceFilePath, 'sourceFilePath')
+      const destinationPath = requiredString(args.destinationPath, 'destinationPath')
+      const fontName = requiredString(args.fontName, 'fontName')
+      const replaceExisting = args.replaceExisting === true
+      const save = args.save !== false
+      return await audited(deps, exec, { tool: 'unreal_import_font', params: { sourceFilePath, destinationPath, fontName, replaceExisting, save } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.asset, 'ImportFont', {
+          SourceFilePath: sourceFilePath,
+          DestinationPath: destinationPath,
+          FontName: fontName,
+          bReplaceExisting: replaceExisting,
+          bSave: save,
+        })
+        const fontPath = typeof result.payload === 'string' ? result.payload : ''
+        if (fontPath === '') {
+          throw new KitError('editorautomation/ImportFontFailed', 'ImportFont returned no Font asset path.', {
+            functionName: 'ImportFont',
+            hint: 'Check the source path and destination directory; read unreal_get_recent_log for the engine reason.',
+          })
+        }
+        return { value: { fontPath }, resultSummary: 'font imported' }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: 'unreal_get_dirty_assets',
     description:
       'List every loaded asset package with unsaved changes (maps and content; transient packages are skipped). Call this before closing the editor or restarting the host, show the list to the user and ask whether to save; unreal_save_dirty_assets then saves without any dialog.',
