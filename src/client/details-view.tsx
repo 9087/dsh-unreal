@@ -29,6 +29,7 @@ import { formatValue } from './format.ts'
 import type { MsgKey } from './locales.ts'
 import { typeLabel } from './type-label.ts'
 import { cachedMembers, ensureMembers } from './member-cache.ts'
+import { cachedEnumEntry, ensureEnumEntries, enumEntryLabel } from './enum-cache.ts'
 import { fetchPropertyType, fetchScreenshot } from './wire.ts'
 import type { DetailFieldView, DetailMemberTypeView, DetailSectionView, DetailView, OperationView, RpcCaller } from './wire.ts'
 
@@ -308,6 +309,13 @@ function nestedJsonValue(value: unknown): unknown {
   }
 }
 
+/** One enum value as an integer, from a number or an integer string; else `undefined`. */
+function enumValueNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value)
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return Number(value.trim())
+  return undefined
+}
+
 /** The entries a compound value offers, bounded to the tree's display limit. */
 function compoundEntries(value: unknown): readonly (readonly [string, unknown])[] {
   if (Array.isArray(value)) return value.slice(0, 64).map((item, index) => [`[${index}]`, item] as const)
@@ -465,6 +473,7 @@ function flattenTreeRows(
   tr: Tr,
   resolveMembers: (type: string) => readonly DetailMemberTypeView[] | undefined,
   missing: Set<string>,
+  missingEnums: Set<string>,
 ): FlatTreeRow[] {
   const rows: FlatTreeRow[] = []
   const walk = (
@@ -487,15 +496,25 @@ function flattenTreeRows(
     const entries = isCompoundValue(shownValue) ? compoundEntries(shownValue) : []
     const expandable = entries.length > 0
     const open = expandable && expanded.has(path)
+    // An enum value inside a nested struct has no stored label: the host is asked
+    // for the Type's entries and the row is re-rendered with the name once known.
+    const enumType = enumLabel === undefined && isEnumType(type) ? type : undefined
+    const enumValue = enumType === undefined ? undefined : enumValueNumber(shownValue)
+    const knownEnum = enumType === undefined || enumValue === undefined
+      ? undefined
+      : cachedEnumEntry(enumType, enumValue)
+    if (enumType !== undefined && enumValue !== undefined && knownEnum === undefined) missingEnums.add(enumType)
+    const resolvedEnumLabel = enumLabel ?? (knownEnum === undefined ? undefined : enumEntryLabel(knownEnum))
+    const resolvedEnumName = enumName ?? (knownEnum === undefined ? undefined : knownEnum.name)
     rows.push({
       key: path,
       name,
       ...(childName === undefined ? {} : { childName }),
       ...(type === undefined || type === '' ? {} : { type }),
       ...(displayNameKey === undefined || displayNameKey === '' ? {} : { displayNameKey }),
-      ...(enumLabel === undefined ? {} : { enumLabel }),
+      ...(resolvedEnumLabel === undefined ? {} : { enumLabel: resolvedEnumLabel }),
       ...(enumLabelKey === undefined || enumLabelKey === '' ? {} : { enumLabelKey }),
-      ...(enumName === undefined ? {} : { enumName }),
+      ...(resolvedEnumName === undefined ? {} : { enumName: resolvedEnumName }),
       ...(direction === undefined ? {} : { direction }),
       value: shownValue,
       depth,
@@ -593,7 +612,8 @@ function FlatTreeSection(props: {
   const [, bumpRevision] = useState(0)
   const caller = useContext(RpcCallerContext)
   const missing = new Set<string>()
-  const rows = flattenTreeRows(fields, expanded, tr, cachedMembers, missing)
+  const missingEnums = new Set<string>()
+  const rows = flattenTreeRows(fields, expanded, tr, cachedMembers, missing, missingEnums)
   const hidden = props.hiddenColumns ?? []
   // An all-empty Type column is noise (the value could not be typed at all), so it
   // is not rendered; an explicit hiddenColumns entry wins regardless.
@@ -610,6 +630,18 @@ function FlatTreeSection(props: {
       .catch(() => {})
     return () => { alive = false; controller.abort() }
   }, [caller, missingKey, bumpRevision])
+  // Enum names for nested enum-typed rows are fetched the same way: the record only
+  // carries a number, so the first paint shows it and the fetch replaces it.
+  const missingEnumKey = [...missingEnums].sort().join('\u0000')
+  useEffect(() => {
+    if (caller === undefined || missingEnumKey === '') return
+    const controller = new AbortController()
+    let alive = true
+    void Promise.all(missingEnumKey.split('\u0000').map(type => ensureEnumEntries(caller, type, controller.signal)))
+      .then(() => { if (alive) bumpRevision(value => value + 1) })
+      .catch(() => {})
+    return () => { alive = false; controller.abort() }
+  }, [caller, missingEnumKey, bumpRevision])
   const localize = useContext(LocalizedNamesContext)
   const keys = [...new Set(rows.flatMap(row => [row.displayNameKey ?? '', row.enumLabelKey ?? '']).filter(key => key !== ''))]
   const keySignature = keys.join('\u0000')

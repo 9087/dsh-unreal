@@ -13,15 +13,19 @@
  * @module dsh-unreal/client/card-customizations
  */
 
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 
 import css from './panel.module.css'
 import { FailureNotice } from './card-failure.tsx'
 import { CallsDetails, DefaultDetailsView, KeyValueRows, ListCard, PropertyChangeSection, PropertyValueSection, RcCallDetails, ScreenshotSection } from './details-view.tsx'
 import type { ListCardRow, Tr } from './details-view.tsx'
+import { cachedEnumEntry, ensureEnumEntries, enumEntryLabel } from './enum-cache.ts'
 import { typeLeaf } from './format.ts'
 import { TypeScriptCodeBlock } from './typescript-code.tsx'
 import { typeLabel } from './type-label.ts'
+import { type WidgetClickModifier, type WidgetClickOptionsView, widgetClickEnumType, widgetClickOptions } from './widget-click.ts'
+import type { MsgKey } from './locales.ts'
 import type { OperationView, RpcCaller } from './wire.ts'
 
 /** The render context one customization receives. */
@@ -945,6 +949,90 @@ registerCardCustomization('unreal_get_dirty_assets', {
         summary={tr('custom.dirtyAssets.summary')}
         rows={rows}
         emptyText={tr('custom.dirtyAssets.empty')}
+      />
+    )
+  },
+})
+
+/** The locale key of each modifier label, in the click card's Options block. */
+const MODIFIER_KEYS: Record<WidgetClickModifier, MsgKey> = {
+  control: 'custom.click.control',
+  alt: 'custom.click.alt',
+  shift: 'custom.click.shift',
+  command: 'custom.click.command',
+}
+
+/**
+ * One click's Options, with the click type labelled by the Engine enum.
+ *
+ * The click type is recorded as a number (0 = Single, 1 = Double), so the card
+ * labels it with the enum entry's own name — `Single`, not a hand-written phrase
+ * that could drift from the Engine's spelling. The entries arrive once from the
+ * host; until then the localized fallback keeps the row readable.
+ */
+function WidgetClickOptionsCard(props: {
+  readonly options: WidgetClickOptionsView
+  readonly enumType: string
+  readonly caller?: RpcCaller | undefined
+  readonly tr: Tr
+}): ReactNode {
+  const { options, enumType, caller, tr } = props
+  const numeric = options.clickType === 'double' ? 1 : 0
+  const [enumLabel, setEnumLabel] = useState<string | undefined>(() => {
+    const known = cachedEnumEntry(enumType, numeric)
+    return known === undefined ? undefined : enumEntryLabel(known)
+  })
+  useEffect(() => {
+    if (caller === undefined) return
+    const controller = new AbortController()
+    let alive = true
+    void ensureEnumEntries(caller, enumType, controller.signal)
+      .then((entries) => {
+        if (!alive) return
+        const entry = entries.get(numeric)
+        if (entry !== undefined) setEnumLabel(enumEntryLabel(entry))
+      })
+      .catch(() => {})
+    return () => { alive = false; controller.abort() }
+  }, [caller, enumType, numeric])
+  const rows: { readonly label: string; readonly value: string }[] = []
+  if (options.button !== undefined) rows.push({ label: tr('custom.click.button'), value: options.button })
+  rows.push({
+    label: tr('custom.click.clickType'),
+    value: enumLabel ?? tr(options.clickType === 'double' ? 'custom.click.double' : 'custom.click.single'),
+  })
+  if (options.position !== undefined) {
+    rows.push({ label: tr('custom.click.position'), value: `${options.position.x}, ${options.position.y}` })
+  }
+  if (options.modifiers.length > 0) {
+    rows.push({
+      label: tr('custom.click.modifiers'),
+      value: options.modifiers.map(modifier => tr(MODIFIER_KEYS[modifier])).join(', '),
+    })
+  }
+  return (
+    <div className={css.detailSection} data-unreal-click-options>
+      <div className={css.sectionTitle}>{tr('custom.clickOptions')}</div>
+      <KeyValueRows rows={rows} />
+    </div>
+  )
+}
+
+/**
+ * A synthetic widget click: the widget is already in the title, so the body is
+ * the Options that were sent (button, click type, point, modifiers) instead of a
+ * parameter table that would repeat the title's widget.
+ */
+registerCardCustomization('unreal_widget_click', {
+  render: ({ operation, tr, caller }) => {
+    const options = widgetClickOptions(operation)
+    if (options === undefined) return undefined
+    return (
+      <WidgetClickOptionsCard
+        options={options}
+        enumType={widgetClickEnumType(operation)}
+        caller={caller}
+        tr={tr}
       />
     )
   },

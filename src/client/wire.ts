@@ -50,6 +50,16 @@ export interface DetailMemberTypeView {
   readonly members?: readonly DetailMemberTypeView[] | undefined
 }
 
+/** One enum entry, for labelling an enum-typed value the Details tree renders. */
+export interface EnumEntryView {
+  /** The entry's C++ name. */
+  readonly name: string
+  /** The entry's numeric value. */
+  readonly value: number
+  /** The engine's display name; empty when the entry has none. */
+  readonly displayName?: string | undefined
+}
+
 /** One row of an enriched Details section. */
 export interface DetailFieldView {
   /** Field name: a parameter name, a property path, `ReturnValue`, … */
@@ -283,6 +293,20 @@ function narrowMembers(raw: unknown, depth = 3): DetailMemberTypeView[] | undefi
     })
   }
   return members.length === 0 ? undefined : members
+}
+
+/** Attach an enum entry list, keeping only entries the tree can label. */
+function narrowEnumEntries(raw: unknown): readonly EnumEntryView[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const entries: EnumEntryView[] = []
+  for (const entry of raw.slice(0, 256)) {
+    const name = text(entry, 'name')
+    const value = num(entry, 'value')
+    if (name === undefined || value === undefined) continue
+    const displayName = text(entry, 'displayName')
+    entries.push({ name, value, ...(displayName === undefined ? {} : { displayName }) })
+  }
+  return entries.length === 0 ? undefined : entries
 }
 
 /** Narrow one Details field; `undefined` when the row is unusable. */
@@ -596,6 +620,29 @@ export async function fetchMembers(
   if (!reply.ok) return undefined
   const members = narrowMembers(field(reply.value, 'members'))
   return members
+}
+
+/**
+ * Fetch one enum Type's entries on demand.
+ *
+ * A record stores a nested struct's shape but not the names of the enums inside
+ * it, and enum values reach the browser as numbers. The Details tree asks for a
+ * Type's entries once, when such a row is first painted, and labels the number
+ * from the answer.
+ *
+ * @param caller - the host rpc caller.
+ * @param type - the canonical enum Type (`enum(...)`).
+ * @param signal - caller cancellation.
+ * @returns the entries, or `undefined` when the Type is not an enum / the call failed.
+ */
+export async function fetchEnumEntries(
+  caller: RpcCaller,
+  type: string,
+  signal: AbortSignal,
+): Promise<readonly EnumEntryView[] | undefined> {
+  const reply = await call(caller, 'enumEntries', { type }, signal)
+  if (!reply.ok) return undefined
+  return narrowEnumEntries(field(reply.value, 'entries'))
 }
 
 /** One property's reflected schema, for client-built value cards. */

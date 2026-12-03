@@ -15,7 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 
 import type { ResolvedConfig } from './config.ts'
-import { resolveClassType, structTypeOf } from './details.ts'
+import { innerTypeOf, resolveClassType, structTypeOf } from './details.ts'
 import type { ReflectionService } from './kit/reflection.ts'
 import { classTypeFromObjectPath } from './kit/type-derive.ts'
 import type { OperationRecord, SessionGroup } from './records.ts'
@@ -318,6 +318,30 @@ export function registerHistoryChannel(ctx: Context, deps: HistoryChannelDeps): 
               ...(member.displayNameText === undefined ? {} : { displayNameText: member.displayNameText }),
             }))
             return { ok: true, value: { members } }
+          } catch (error: unknown) {
+            return rpcError(error instanceof Error ? error.message : String(error))
+          }
+        }
+        case 'enumEntries': {
+          // On-demand labels for one enum Type: an enum value reaches the browser
+          // as a number, and the Details tree asks for the entry names once when a
+          // row inside a nested struct is painted.
+          const type = stringField(payload, 'type')
+          if (type === undefined) return rpcError('type is required.')
+          if (deps.reflection === undefined) return rpcError('Reflection is unavailable.')
+          if (innerTypeOf(type)?.kind !== 'enum') return rpcError(`Type "${type}" is not an enum.`)
+          try {
+            const info = await deps.reflection.enumInfo(type, signal)
+            return {
+              ok: true,
+              value: {
+                entries: info.value.entries.slice(0, 256).map(entry => ({
+                  name: entry.name,
+                  value: entry.value,
+                  displayName: entry.displayName,
+                })),
+              },
+            }
           } catch (error: unknown) {
             return rpcError(error instanceof Error ? error.message : String(error))
           }

@@ -339,6 +339,14 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
         groups: groups.map(group => groupLabel(group, tr)).join(', '),
       })
     }
+    case 'unreal_widget_click': {
+      // The widget is the whole action, so it is shown on the title line exactly
+      // as it was recorded (a template path is long and the reader may need it
+      // verbatim); the card body carries only the click Options. The payload is
+      // the reliable source: a widget-click record's `objectPath` is empty.
+      const widget = paramText(operation, 'objectPath') ?? operation.objectPath ?? ''
+      return widget === '' ? tr('tool.widget_click') : fill(tr('card.widgetClick'), { name: widget })
+    }
     case 'unreal_capture_widget_screenshot': {
       const widget = paramText(operation, 'objectPath') ?? ''
       return widget === '' ? tr('tool.capture_widget_screenshot') : fill(tr('card.widgetScreenshot'), { name: widget })
