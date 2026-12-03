@@ -337,6 +337,62 @@ export function newestMtime(dir: string): number {
 }
 
 /**
+ * Seed `count` older history rows so a browser run can prove the panel reads the
+ * history back in pages instead of all at once — and that it draws a divider
+ * where a run of calls resumes after a pause.
+ *
+ * Rows are written in the same per-record document shape as
+ * {@link seedLegacyHistory}, oldest first and `gapMs` apart, so they load
+ * through the real domain layer exactly like recorded calls.
+ *
+ * @param home - the throwaway `DSH_HOME`.
+ * @param sessionId - the session the rows belong to.
+ * @param count - how many rows to write.
+ * @param oldestOffsetMs - how long before now the oldest row happened.
+ * @param gapMs - spacing between consecutive rows.
+ * @returns the ids written, oldest first.
+ */
+export function seedHistoryRows(
+  home: string,
+  sessionId: string,
+  count: number,
+  oldestOffsetMs: number,
+  gapMs: number,
+): string[] {
+  const dir = join(home, 'storages', 'dsh_unreal', 'operations')
+  mkdirSync(dir, { recursive: true })
+  const now = Date.now()
+  const ids: string[] = []
+  for (let index = 0; index < count; index += 1) {
+    const id = `seed-bulk-${String(index).padStart(3, '0')}`
+    ids.push(id)
+    const record = {
+      id,
+      time: now - oldestOffsetMs + index * gapMs,
+      sessionId,
+      tool: 'unreal_get_property_value',
+      ok: true,
+      durationMs: 10,
+      objectPath: '/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      propertyPath: 'bHidden',
+      resultSummary: 'true',
+      params: {
+        objectPath: '/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+        propertyPath: 'bHidden',
+      },
+      result: {
+        objectPath: '/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+        propertyPath: 'bHidden',
+        valueJson: '"true"',
+        value: true,
+      },
+    }
+    writeFileSync(join(dir, `${id}.json`), `${JSON.stringify({ version: 1, record }, null, 2)}\n`)
+  }
+  return ids
+}
+
+/**
  * Seed one history row in the shape a build **before typed Details** wrote: the
  * record has `params`/`result` but no `details`.
  *

@@ -112,8 +112,10 @@ test('every card leads with an action title and is already open', async () => {
     await expect(cardTitle(page, callId)).toHaveText(title)
   }
 
-  // Newest first: the last fixture call heads the list.
-  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
+  // Chronological like the chat: the seeded older call is the first card and
+  // the newest fixture call is the last one, at the bottom of the list.
+  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Read Cube_1.bHidden')
+  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
 
   // The session row is gone from the header (the panel is already scoped to one
   // session); the editor endpoint row remains, identity included when readable.
@@ -286,7 +288,7 @@ test('the cards survive a page reload (durable, read back from disk)', async () 
   await waitForSession(page)
   await openHistoryPanel(page)
   await expect(rows(page)).toHaveCount(CURRENT_SESSION_ROWS)
-  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
+  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
   await expect(cardTitle(page, 'e2e-read')).toHaveText('Read Cube_1.RelativeLocation')
   expect(historyFiles(session.fixture.home).length).toBeGreaterThanOrEqual(EXPECTED_CALLS.length + 2)
 })

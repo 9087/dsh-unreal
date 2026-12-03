@@ -12,7 +12,7 @@
  * @module dsh-unreal/client/panel
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -24,14 +24,32 @@ import { CallsDetails, DetailsView, KeyValueRows, LocalizedNamesProvider, RcCall
 import type { LocalizeNames } from './details-view.tsx'
 import { localize } from './locales.ts'
 import type { MsgKey, Translator } from './locales.ts'
-import { errorLabel, editorIdentityLabel, formatClock, toolLabel } from './format.ts'
+import { buildTimeline, errorLabel, editorIdentityLabel, formatClock, toolLabel } from './format.ts'
 import type { Lookup } from './format.ts'
 import { RawDataDisclosure } from './raw-data.tsx'
 import { MAX_ROW_LIMIT, clearHistory, fetchSnapshot, localizeTexts } from './wire.ts'
 import type { OperationView, RpcCaller, SnapshotView } from './wire.ts'
 
-/** How many operations the panel asks for. The host caps this itself. */
-const ROW_LIMIT = Math.min(200, MAX_ROW_LIMIT)
+/** The most rows one read may ask for; the host caps its reply at the same number. */
+const ROW_CAP = Math.min(200, MAX_ROW_LIMIT)
+
+/**
+ * Rows fetched on the first read, and the page each scroll toward the older
+ * history adds. The durable history can span hundreds of calls, so the panel
+ * opens on the newest page and lazily reads back instead of rendering — and
+ * transferring — everything just to show the last card.
+ */
+const FIRST_PAGE = 40
+const PAGE_STEP = 40
+
+/** A card further than this from the previous one gets a time divider above it. */
+const TIME_GAP_MS = 5 * 60 * 1000
+
+/** Distance from the bottom that still counts as reading the newest card. */
+const FOLLOW_PX = 48
+
+/** Distance from the top that asks for one more page of older cards. */
+const OLDER_PX = 160
 
 /**
  * How often the panel re-reads the snapshot. The read is in-memory work on the
@@ -39,6 +57,26 @@ const ROW_LIMIT = Math.min(200, MAX_ROW_LIMIT)
  * queued, so a slow host degrades to fewer reads, never to a pile.
  */
 const POLL_MS = 4000
+
+/**
+ * Merge one read into what the panel already shows.
+ *
+ * Rows only ever accumulate: a poll answers with the newest `limit` rows and a
+ * page loaded from the top answers with those plus older ones. Records are
+ * keyed by id, so a re-read refreshes a card in place instead of duplicating
+ * it, and the result stays newest-first (the panel reverses once into the
+ * chronological order it draws). An empty read means the history was cleared,
+ * which drops the rows that are no longer there.
+ */
+function mergeRecords(
+  previous: readonly OperationView[],
+  incoming: readonly OperationView[],
+): readonly OperationView[] {
+  if (incoming.length === 0) return previous.length === 0 ? previous : []
+  const byId = new Map(previous.map(record => [record.id, record]))
+  for (const record of incoming) byId.set(record.id, record)
+  return [...byId.values()].sort((left, right) => right.time - left.time || left.id.localeCompare(right.id))
+}
 
 /** What the panel currently knows. */
 type PanelState =
@@ -550,6 +588,71 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
   /** The one read in flight; a new read aborts it rather than queueing behind it. */
   const live = useRef<AbortController | undefined>(undefined)
 
+  /**
+   * The rendered window: the newest `limit` rows the panel has read so far.
+   * It only grows (a poll re-reads the same window, a scroll toward the top
+   * widens it), so a poll can never yank an older card out from under the
+   * reader's eyes.
+   */
+  const [records, setRecords] = useState<readonly OperationView[]>([])
+  const [limit, setLimit] = useState(FIRST_PAGE)
+
+  /** The scroll container, and whether the reader is following the newest card. */
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  /** The card list inside it: its size changes as cards grow, so it is observed. */
+  const listRef = useRef<HTMLUListElement>(null)
+  const followRef = useRef(true)
+  /** True while the panel itself moves the view, so that move cannot read as a scroll. */
+  const snappingRef = useRef(false)
+  /** Scroll metrics captured before an older page is prepended. */
+  const olderAnchorRef = useRef<{ readonly height: number; readonly top: number } | null>(null)
+  const loadingOlderRef = useRef(false)
+  /** Latest values for the scroll handler, which must not re-subscribe on every row. */
+  const windowRef = useRef({ limit: FIRST_PAGE, loaded: 0, retained: 0 })
+  windowRef.current = {
+    limit,
+    loaded: records.length,
+    retained: state.phase === 'ready' ? state.snapshot.retained : 0,
+  }
+
+  /**
+   * Widen the window by one page, keeping the card under the reader in place.
+   * Called from the scroll handler (once the top is reached) and from the
+   * layout pass (when the newest page is shorter than the viewport, so there is
+   * nothing to scroll and the older history would otherwise be unreachable).
+   */
+  const loadOlder = useCallback((): void => {
+    const scroller = scrollerRef.current
+    if (scroller === null || loadingOlderRef.current) return
+    const currentWindow = windowRef.current
+    if (currentWindow.loaded >= currentWindow.retained || currentWindow.limit >= ROW_CAP) return
+    loadingOlderRef.current = true
+    olderAnchorRef.current = { height: scroller.scrollHeight, top: scroller.scrollTop }
+    setLimit(current => Math.min(current + PAGE_STEP, ROW_CAP))
+  }, [])
+
+  /** Move to the newest card without letting the move read as the reader scrolling. */
+  const snapToBottom = useCallback((): void => {
+    const scroller = scrollerRef.current
+    if (scroller === null) return
+    snappingRef.current = true
+    scroller.scrollTop = scroller.scrollHeight
+    window.requestAnimationFrame(() => { snappingRef.current = false })
+  }, [])
+
+  // A re-seated tab (another session, same panel) starts over: another
+  // session's rows must never linger under its header.
+  const lastSessionRef = useRef(sessionId)
+  useEffect(() => {
+    if (lastSessionRef.current === sessionId) return
+    lastSessionRef.current = sessionId
+    setRecords([])
+    setLimit(FIRST_PAGE)
+    followRef.current = true
+    olderAnchorRef.current = null
+    loadingOlderRef.current = false
+  }, [sessionId])
+
   const pull = useCallback(async (): Promise<void> => {
     if (caller === undefined) {
       setState({ phase: 'error', code: 'no-channel', message: localize(tRef.current, 'state.noChannel') })
@@ -563,17 +666,21 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
     const controller = new AbortController()
     live.current = controller
     try {
-      const outcome = await fetchSnapshot(caller, { sessionId, limit: ROW_LIMIT }, controller.signal)
+      const outcome = await fetchSnapshot(caller, { sessionId, limit: Math.min(limit, ROW_CAP) }, controller.signal)
       if (controller.signal.aborted || live.current !== controller) return
-      setState(outcome.ok
-        ? { phase: 'ready', snapshot: outcome.snapshot }
-        : { phase: 'error', code: outcome.code, message: outcome.message })
+      if (!outcome.ok) {
+        setState({ phase: 'error', code: outcome.code, message: outcome.message })
+        return
+      }
+      setState({ phase: 'ready', snapshot: outcome.snapshot })
+      setRecords(previous => mergeRecords(previous, outcome.snapshot.operations))
     } finally {
+      loadingOlderRef.current = false
       if (live.current === controller) {
         live.current = undefined
       }
     }
-  }, [caller, sessionId])
+  }, [caller, sessionId, limit])
 
   useEffect(() => {
     void pull()
@@ -596,26 +703,91 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
   }, [caller, sessionId, pull])
 
   const snapshot = state.phase === 'ready' ? state.snapshot : undefined
-  const operations = snapshot?.operations
   const toolChoices = useMemo(() => {
-    const found = new Set((operations ?? []).map(operation => operation.tool))
+    const found = new Set(records.map(operation => operation.tool))
     return [...found].sort((left, right) => toolLabel(left, tr).localeCompare(toolLabel(right, tr)))
-  }, [operations, tr])
+  }, [records, tr])
   const searchCorpus = useMemo(
-    () => new Map((operations ?? []).map(operation => [operation.id, searchableText(operation, tr)])),
-    [operations, tr],
+    () => new Map(records.map(operation => [operation.id, searchableText(operation, tr)])),
+    [records, tr],
   )
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase()
     const textRows = needle === ''
-      ? operations ?? []
-      : (operations ?? []).filter(operation => (searchCorpus.get(operation.id) ?? '').includes(needle))
+      ? records
+      : records.filter(operation => (searchCorpus.get(operation.id) ?? '').includes(needle))
     return textRows.filter(operation => {
       if (selectedTools.size > 0 && !selectedTools.has(operation.tool)) return false
       if (selectedOutcomes.size > 0 && !selectedOutcomes.has(operation.ok ? 'ok' : 'failed')) return false
       return true
     })
-  }, [operations, searchCorpus, query, selectedTools, selectedOutcomes])
+  }, [records, searchCorpus, query, selectedTools, selectedOutcomes])
+  // The history reads newest-first; the list draws like the chat, oldest at the
+  // top with the newest card at the bottom, and inserts a time divider wherever
+  // the calls were more than five minutes apart.
+  const chronological = useMemo(() => [...rows].reverse(), [rows])
+  const timeline = useMemo(() => buildTimeline(chronological, TIME_GAP_MS), [chronological])
+
+  /**
+   * Keep the reader where they were: after an older page is prepended the
+   * scroll offset is shifted by exactly the inserted height, and while they are
+   * following the newest card the view stays glued to the bottom. On first
+   * paint this also opens the panel on the last card.
+   */
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    if (scroller === null) return
+    const anchor = olderAnchorRef.current
+    if (anchor !== null) {
+      // A page was prepended: shift by exactly the inserted height and treat the
+      // move as ours (otherwise the scroll event below would clear `follow`).
+      snappingRef.current = true
+      scroller.scrollTop = scroller.scrollHeight - anchor.height + anchor.top
+      window.requestAnimationFrame(() => { snappingRef.current = false })
+      olderAnchorRef.current = null
+      return
+    }
+    if (followRef.current) snapToBottom()
+    if (!followRef.current) return
+    // A newest page that does not fill the viewport leaves nothing to scroll:
+    // read the next page immediately so the older history stays reachable. A
+    // zero-height viewport means the tab is not on screen yet — never page the
+    // history in from behind a hidden tab.
+    if (scroller.clientHeight >= 120 && scroller.scrollHeight <= scroller.clientHeight + OLDER_PX) loadOlder()
+  }, [timeline, loadOlder, snapToBottom])
+
+  /**
+   * Re-glue to the newest card when the list grows after the layout pass.
+   *
+   * Two things move the end after the first paint and neither fires a scroll
+   * event: the tab can mount before the sidebar gives the scroller its real
+   * height (zero-height first paint), and a card's screenshot or Details tree can
+   * grow once it loads. Following the boxes keeps "opened on the newest call"
+   * true in both cases; a reader who scrolled away is left alone.
+   */
+  const hasRows = rows.length > 0
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    if (scroller === null) return
+    const snap = (): void => {
+      if (followRef.current) snapToBottom()
+    }
+    const observer = new ResizeObserver(snap)
+    observer.observe(scroller)
+    const list = listRef.current
+    if (list !== null) observer.observe(list)
+    return () => { observer.disconnect() }
+  }, [hasRows, snapToBottom])
+
+  /** Follow the newest card only while the reader is near the bottom. */
+  const handleScroll = useCallback((): void => {
+    const scroller = scrollerRef.current
+    if (scroller === null || snappingRef.current) return
+    const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+    followRef.current = distanceFromBottom <= FOLLOW_PX
+    if (scroller.scrollTop <= OLDER_PX) loadOlder()
+  }, [loadOlder])
+
   const now = Date.now()
   // The session row is gone from the header on purpose: the panel is already
   // scoped to ONE session, so naming it and counting sessions was noise. The
@@ -773,7 +945,7 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
         </ToolbarMenu>
       </div>
 
-      <div className={css.scroller}>
+      <div className={css.scroller} ref={scrollerRef} onScroll={handleScroll} data-unreal-scroller>
         {state.phase === 'loading' && (
           <div className={css.state} data-unreal-state="loading">
             <span className={css.stateTitle}>{tr('state.loading')}</span>
@@ -793,25 +965,43 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
         {state.phase === 'ready' && rows.length === 0 && (
           <div className={css.state} data-unreal-state="empty">
             <span className={css.stateTitle}>
-              {state.snapshot.operations.length === 0 ? tr('state.empty') : tr('filter.none')}
+              {records.length === 0 ? tr('state.empty') : tr('filter.none')}
             </span>
-            {state.snapshot.operations.length === 0 && (
+            {records.length === 0 && (
               <span className={css.stateHint}>{tr('state.emptyHint')}</span>
             )}
           </div>
         )}
 
         {rows.length > 0 && (
-          <ul className={css.list} data-unreal-list>
-            {rows.map(operation => (
-              <OperationCard
-                key={operation.id}
-                operation={operation}
-                now={now}
-                tr={tr}
-                caller={caller}
-              />
-            ))}
+          <ul className={css.list} ref={listRef} data-unreal-list>
+            {timeline.map(entry => entry.kind === 'divider'
+              ? (
+                  <li
+                    key={entry.key}
+                    className={css.divider}
+                    data-unreal-divider
+                    data-unreal-divider-time={entry.time}
+                  >
+                    <span className={css.dividerRule} aria-hidden="true" />
+                    <span
+                      className={css.dividerLabel}
+                      title={new Date(entry.time).toLocaleString()}
+                    >
+                      {formatClock(entry.time, now)}
+                    </span>
+                    <span className={css.dividerRule} aria-hidden="true" />
+                  </li>
+                )
+              : (
+                  <OperationCard
+                    key={entry.key}
+                    operation={entry.row}
+                    now={now}
+                    tr={tr}
+                    caller={caller}
+                  />
+                ))}
           </ul>
         )}
       </div>

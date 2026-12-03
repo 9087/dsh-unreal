@@ -16,6 +16,7 @@ import {
   freePort,
   makeFixture,
   resolveDsh,
+  seedHistoryRows,
   seedLegacyHistory,
   startHost,
   stopHost,
@@ -85,6 +86,10 @@ export interface BootOptions {
   readonly viewport?: { width: number; height: number }
   /** Whether to open the panel before returning. */
   readonly openPanel?: boolean
+  /** Extra older rows to seed, so the panel has history to read back in pages. */
+  readonly seedRows?: number | undefined
+  /** Spacing between the seeded rows; one minute by default. */
+  readonly seedGapMs?: number | undefined
 }
 
 /**
@@ -106,6 +111,11 @@ export async function bootSession(options: BootOptions): Promise<BootedSession |
   // A row written before typed Details existed, so the browser spec can prove
   // the old-record fallback against a real load.
   seedLegacyHistory(fixture.home, SESSION_ID)
+  // Optional bulk older rows: a panel that opened on everything at once could
+  // not prove it narrows the first read and widens it on demand.
+  if (options.seedRows !== undefined && options.seedRows > 0) {
+    seedHistoryRows(fixture.home, SESSION_ID, options.seedRows, 3 * 60 * 60 * 1000, options.seedGapMs ?? 60 * 1000)
+  }
 
   // The stand-in Remote Control endpoint lives in the fixture plugin, inside the
   // host process; the plugin transport is pointed at it through the documented

@@ -435,6 +435,30 @@
   gap: 8px;
 }
 
+/* A time separator: the moment the history resumes after a pause longer than
+   five minutes, drawn as a hairline with the clock in the middle. */
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 2px 0;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.dividerRule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: rgba(128, 128, 128, 0.28);
+}
+
+.dividerLabel {
+  flex: none;
+  opacity: 0.62;
+  white-space: nowrap;
+}
+
 /* One history record: a card that is always expanded. Its only fold is the
    Raw data disclosure at the bottom. */
 .row {

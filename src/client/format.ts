@@ -221,6 +221,38 @@ export function formatClock(time: number, now: number): string {
     : `${at.toLocaleDateString()} ${clock}`
 }
 
+/** One entry of the rendered history: a card, or the time separator above it. */
+export type TimelineEntry<Row> =
+  | { readonly kind: 'divider'; readonly key: string; readonly time: number }
+  | { readonly kind: 'card'; readonly key: string; readonly row: Row }
+
+/**
+ * Interleave time separators into a chronological history list.
+ *
+ * The list opens with a divider and gets another one whenever a card is more
+ * than `gapMs` after the previous card, so a quiet stretch between two runs of
+ * calls is visible without every card printing a full date. The divider carries
+ * the newer card's time — the moment the list resumes.
+ *
+ * @param rows - cards in chronological order (oldest first).
+ * @param gapMs - silence that earns a divider.
+ * @returns the cards with dividers between them.
+ */
+export function buildTimeline<Row extends { readonly id: string; readonly time: number }>(
+  rows: readonly Row[],
+  gapMs: number,
+): readonly TimelineEntry<Row>[] {
+  const entries: TimelineEntry<Row>[] = []
+  for (const [index, row] of rows.entries()) {
+    const previous = rows[index - 1]
+    if (previous === undefined || row.time - previous.time > gapMs) {
+      entries.push({ kind: 'divider', key: `divider:${row.id}`, time: row.time })
+    }
+    entries.push({ kind: 'card', key: `card:${row.id}`, row })
+  }
+  return entries
+}
+
 /**
  * A compact age, language-neutral so the header needs no interpolation.
  *
