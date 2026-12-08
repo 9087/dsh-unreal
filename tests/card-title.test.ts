@@ -73,7 +73,14 @@ describe('actionTitle (English)', () => {
         tool: 'unreal_get_enum_info',
         targetType: 'enum(/Script/Engine.ECollisionEnabled)',
       }), tr),
-      'Get ECollisionEnabled Enum Info',
+      'Get Enum Info for /Script/Engine.ECollisionEnabled',
+    )
+    assert.equal(
+      actionTitle(operation({
+        tool: 'unreal_get_enum_info',
+        params: { type: 'enum(/Script/Engine.ECollisionEnabled)' },
+      }), tr),
+      'Get Enum Info for /Script/Engine.ECollisionEnabled',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_struct_info', targetType: 'struct(/Script/CoreUObject.Vector)' }), tr),
@@ -221,7 +228,9 @@ describe('actionTitle (English)', () => {
   })
 
   it('normalizes a template that fills to extra whitespace', () => {
-    assert.equal(actionTitle(operation({ tool: 'unreal_get_enum_info' }), tr), 'Get Enum Info')
+    // An enum lookup with no Type has no path to name, so it drops to the tool label.
+    assert.equal(actionTitle(operation({ tool: 'unreal_get_enum_info' }), tr), 'Enum Info')
+    assert.equal(actionTitle(operation({ tool: 'unreal_call_function' }), tr), 'Call')
     assert.equal(actionTitle(operation({ tool: 'unreal_get_property_type' }), tr), 'Get Property Type')
   })
 
@@ -261,7 +270,7 @@ describe('actionTitle (Chinese, exact strings)', () => {
         tool: 'unreal_get_enum_info',
         targetType: 'enum(/Script/Engine.ECollisionEnabled)',
       }), tr),
-      '获取 ECollisionEnabled 的枚举信息',
+      '获取 /Script/Engine.ECollisionEnabled 的枚举信息',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_struct_info', targetType: 'struct(/Script/CoreUObject.Vector)' }), tr),

@@ -1556,24 +1556,27 @@ export interface ListCardRow {
 }
 
 /**
- * The shared shape of list-style custom cards: one summary sentence, one data block
- * of rows, and an empty-state note.
+ * The shared shape of list-style custom cards: an optional summary sentence, one
+ * data block of rows, and an empty-state note.
  *
  * It is deliberately only a presentation primitive — each tool still supplies its
  * own sentence, empty text and row formatting, so a list card never needs a
- * tool-specific renderer inside the component.
+ * tool-specific renderer inside the component. A card whose title already names
+ * the target (an enum's path, say) passes no summary at all.
  *
  * @param props - summary, rows and the empty note.
  * @returns the list section.
  */
 export function ListCard(props: {
-  readonly summary: string
+  readonly summary?: string | undefined
   readonly rows: readonly ListCardRow[]
   readonly emptyText: string
 }): ReactNode {
   return (
     <div className={css.detailSection} data-unreal-list-card>
-      <div className={css.customSentence}>{props.summary}</div>
+      {props.summary !== undefined && props.summary !== '' && (
+        <div className={css.customSentence}>{props.summary}</div>
+      )}
       {props.rows.length === 0
         ? <div className={css.detailNote}>{props.emptyText}</div>
         : (

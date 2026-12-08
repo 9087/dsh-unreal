@@ -20,6 +20,7 @@ import css from './panel.module.css'
 import { FailureNotice } from './card-failure.tsx'
 import { CallsDetails, DefaultDetailsView, KeyValueRows, ListCard, PropertyChangeSection, PropertyValueSection, RcCallDetails, ScreenshotSection } from './details-view.tsx'
 import type { ListCardRow, Tr } from './details-view.tsx'
+import { enumEntryLine, enumInfoCard } from './enum-info.ts'
 import { cachedEnumEntry, ensureEnumEntries, enumEntryLabel } from './enum-cache.ts'
 import { typeLeaf } from './format.ts'
 import { TypeScriptCodeBlock } from './typescript-code.tsx'
@@ -378,6 +379,24 @@ registerCardCustomization('unreal_list_folders', {
             )}
       </div>
     )
+  },
+})
+
+/**
+ * An enum lookup is a listing, so the custom card is the listing: one line per
+ * entry reads `value = Name` (plus the Engine display name when it spells the
+ * entry differently). The title already prints the enum's full path, so the card
+ * body starts straight with the entries; Details still has the reflected tables.
+ */
+registerCardCustomization('unreal_get_enum_info', {
+  render: ({ operation, tr }) => {
+    const card = enumInfoCard(operation)
+    if (card === undefined) return undefined
+    const rows: ListCardRow[] = card.entries.map(entry => ({
+      key: `${String(entry.value)}-${entry.name}`,
+      text: enumEntryLine(entry),
+    }))
+    return <ListCard rows={rows} emptyText={tr('custom.enumInfo.empty')} />
   },
 })
 

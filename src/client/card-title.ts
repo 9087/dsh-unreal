@@ -183,14 +183,39 @@ function groupLabel(group: string, tr: Tr): string {
   return group
 }
 
+/**
+ * The full enum object path of an enum-info record.
+ *
+ * `enum(/Script/Engine.ECollisionEnabled)` reads as `/Script/Engine.ECollisionEnabled`;
+ * a record that already carries a bare path keeps it. The title prints this path, so
+ * the card body does not need a second "entries of …" sentence to say it again.
+ *
+ * @param operation - the recorded enum lookup.
+ * @returns the path, or `undefined` when the record names no Type.
+ */
+function enumObjectPath(operation: OperationView): string | undefined {
+  const type = operation.targetType ?? paramText(operation, 'type')
+  if (type === undefined) return undefined
+  const trimmed = type.trim()
+  if (trimmed === '') return undefined
+  const open = trimmed.indexOf('(')
+  if (open <= 0 || !trimmed.endsWith(')')) return trimmed
+  const inner = trimmed.slice(open + 1, -1).trim()
+  return inner === '' ? undefined : inner
+}
+
 function composeActionTitle(operation: OperationView, tr: Tr): string {
   switch (operation.tool) {
     case 'unreal_ping':
       return tr('card.ping')
     case 'unreal_get_editor_info':
       return tr('card.editorInfo')
-    case 'unreal_get_enum_info':
-      return fill(tr('card.enumInfo'), { name: typeName(operation) ?? '' })
+    case 'unreal_get_enum_info': {
+      const path = enumObjectPath(operation)
+      return path === undefined
+        ? tr('tool.get_enum_info')
+        : fill(tr('card.enumInfo'), { name: path })
+    }
     case 'unreal_get_struct_info':
       return fill(tr('card.structInfo'), { name: typeName(operation) ?? '' })
     case 'unreal_get_class_info':

@@ -174,7 +174,7 @@ a localized, action-first title composed from the record's fields:
 | Tool | English | 中文 |
 | --- | --- | --- |
 | ping | Check connectivity | 检查连通 |
-| get_enum_info | Get ECollisionEnabled enum info | 获取 ECollisionEnabled 的枚举信息 |
+| get_enum_info | Get Enum Info for /Script/Engine.ECollisionEnabled | 获取 /Script/Engine.ECollisionEnabled 的枚举信息 |
 | get_struct_info | Get Vector struct info | 获取 Vector 的结构信息 |
 | get_class_info | Get StaticMeshComponent class info | 获取 StaticMeshComponent 的类信息 |
 | get_function_info | Get GetClosestPointOnCollision function info | 获取 GetClosestPointOnCollision 的函数信息 |
