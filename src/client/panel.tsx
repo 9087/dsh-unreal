@@ -596,6 +596,8 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
    */
   const [records, setRecords] = useState<readonly OperationView[]>([])
   const [limit, setLimit] = useState(FIRST_PAGE)
+  /** True when the reader is above the newest card, so the jump button shows. */
+  const [away, setAway] = useState(false)
 
   /** The scroll container, and whether the reader is following the newest card. */
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -637,8 +639,15 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
     if (scroller === null) return
     snappingRef.current = true
     scroller.scrollTop = scroller.scrollHeight
+    setAway(false)
     window.requestAnimationFrame(() => { snappingRef.current = false })
   }, [])
+
+  /** The floating button: back to the newest card, following it again. */
+  const jumpToLatest = useCallback((): void => {
+    followRef.current = true
+    snapToBottom()
+  }, [snapToBottom])
 
   // A re-seated tab (another session, same panel) starts over: another
   // session's rows must never linger under its header.
@@ -649,6 +658,7 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
     setRecords([])
     setLimit(FIRST_PAGE)
     followRef.current = true
+    setAway(false)
     olderAnchorRef.current = null
     loadingOlderRef.current = false
   }, [sessionId])
@@ -784,7 +794,9 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
     const scroller = scrollerRef.current
     if (scroller === null || snappingRef.current) return
     const distanceFromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-    followRef.current = distanceFromBottom <= FOLLOW_PX
+    const near = distanceFromBottom <= FOLLOW_PX
+    followRef.current = near
+    setAway(!near)
     if (scroller.scrollTop <= OLDER_PX) loadOlder()
   }, [loadOlder])
 
@@ -945,7 +957,8 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
         </ToolbarMenu>
       </div>
 
-      <div className={css.scroller} ref={scrollerRef} onScroll={handleScroll} data-unreal-scroller>
+      <div className={css.scrollerHost}>
+        <div className={css.scroller} ref={scrollerRef} onScroll={handleScroll} data-unreal-scroller>
         {state.phase === 'loading' && (
           <div className={css.state} data-unreal-state="loading">
             <span className={css.stateTitle}>{tr('state.loading')}</span>
@@ -1003,6 +1016,23 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
                   />
                 ))}
           </ul>
+        )}
+        </div>
+
+        {away && rows.length > 0 && (
+          <button
+            type="button"
+            className={css.jumpButton}
+            onClick={jumpToLatest}
+            title={tr('jump.latest')}
+            aria-label={tr('jump.latest')}
+            data-unreal-jump-latest
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            {tr('jump.latest')}
+          </button>
         )}
       </div>
 

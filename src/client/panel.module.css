@@ -425,6 +425,52 @@
   overflow: auto;
 }
 
+/* The scroller and the floating jump button that rides over it. The button has
+   to stay put while the cards scroll underneath, so it sits outside the scroller. */
+.scrollerHost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Back to the newest card, drawn only while the reader is above it. */
+.jumpButton {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px 4px 7px;
+  font-size: 11px;
+  line-height: 1.3;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: var(--dsw-alias-tooltip-bg, rgba(32, 34, 38, 0.94));
+  color: var(--dsw-static-neutral-bluish-00, #fff);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+/* The shell's interactive-hover token is a translucent overlay, which made the
+   pill see-through once it was the background. Lighten the opaque base instead. */
+.jumpButton:hover {
+  background: var(--dsw-alias-tooltip-bg, rgba(32, 34, 38, 0.94));
+  border-color: rgba(170, 174, 180, 0.6);
+  box-shadow:
+    inset 0 0 0 999px rgba(255, 255, 255, 0.16),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.jumpButton:active {
+  box-shadow:
+    inset 0 0 0 999px rgba(0, 0, 0, 0.2),
+    0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
 /* The footer mirror of the silent snapshot poll. */
 .list {
   list-style: none;

@@ -37,6 +37,7 @@ export const en = {
   'action.close': 'Close',
   'menu.clearConfirm': 'Clear the call history for this session?',
   'filter.none': 'No call matches the filter.',
+  'jump.latest': 'Jump to latest',
 
   'tool.ping': 'Ping',
   'tool.get_enum_info': 'Enum Info',
@@ -428,6 +429,7 @@ export const zh: Record<MsgKey, string> = {
   'action.close': '关闭',
   'menu.clearConfirm': '确定清空当前会话的调用历史？',
   'filter.none': '没有调用匹配该过滤条件。',
+  'jump.latest': '跳到最新',
 
   'tool.ping': '连通检查',
   'tool.get_enum_info': '枚举信息',

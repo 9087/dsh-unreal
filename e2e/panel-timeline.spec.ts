@@ -51,6 +51,8 @@ test('opens on the newest card, pages the older ones in, and divides the runs', 
   const fromBottom = await scroller.evaluate(element =>
     element.scrollHeight - element.scrollTop - element.clientHeight)
   expect(fromBottom).toBeLessThanOrEqual(2)
+  // Nothing to jump back to while the newest card is on screen.
+  await expect(page.locator('[data-unreal-jump-latest]')).toHaveCount(0)
 
   // One read only: the first paint must not carry the whole history.
   const firstRead = await rows(page).count()
@@ -83,4 +85,14 @@ test('opens on the newest card, pages the older ones in, and divides the runs', 
   // Loading older cards keeps the reader where they were instead of jumping.
   const scrollTop = await scroller.evaluate(element => element.scrollTop)
   expect(scrollTop).toBeGreaterThan(0)
+
+  // Scrolled away, the panel offers a one-click way back to the newest card.
+  const jump = page.locator('[data-unreal-jump-latest]')
+  await scroller.evaluate((element) => { element.scrollTop = 0 })
+  await expect(jump).toBeVisible()
+  await jump.click()
+  await expect(jump).toHaveCount(0)
+  const fromBottomAgain = await scroller.evaluate(element =>
+    element.scrollHeight - element.scrollTop - element.clientHeight)
+  expect(fromBottomAgain).toBeLessThanOrEqual(2)
 })
