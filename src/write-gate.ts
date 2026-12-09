@@ -71,6 +71,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'unreal_list_folders',
   'unreal_get_asset_info',
   'unreal_does_asset_exist',
+  'unreal_get_datatable_info',
+  'unreal_get_datatable_row',
   'unreal_load_asset',
   'unreal_unload_asset',
   'unreal_get_umg_widget_tree',

@@ -22,7 +22,9 @@ import { CallsDetails, DefaultDetailsView, KeyValueRows, ListCard, PropertyChang
 import type { ListCardRow, Tr } from './details-view.tsx'
 import { enumEntryLine, enumInfoCard } from './enum-info.ts'
 import { cachedEnumEntry, ensureEnumEntries, enumEntryLabel } from './enum-cache.ts'
-import { typeLeaf } from './format.ts'
+import { classDefinition } from './class-definition.ts'
+import { shortObjectName } from './card-title.ts'
+import { formatValue, typeLeaf } from './format.ts'
 import { TypeScriptCodeBlock } from './typescript-code.tsx'
 import { typeLabel } from './type-label.ts'
 import { type WidgetClickModifier, type WidgetClickOptionsView, widgetClickEnumType, widgetClickOptions } from './widget-click.ts'
@@ -398,6 +400,180 @@ registerCardCustomization('unreal_get_enum_info', {
     }))
     return <ListCard rows={rows} emptyText={tr('custom.enumInfo.empty')} />
   },
+})
+
+/**
+ * A class lookup drawn as the C++-ish declaration a reader expects: one block of
+ * fields and BlueprintCallable methods, not the generic property/function tables.
+ */
+registerCardCustomization('unreal_get_class_info', {
+  render: ({ operation }) => {
+    const code = classDefinition(operation)
+    if (code === undefined) return undefined
+    return (
+      <div className={css.detailSection} data-unreal-class-definition>
+        <TypeScriptCodeBlock code={code} />
+      </div>
+    )
+  },
+})
+
+/**
+ * The current Level as three plain facts: which asset, its name, and whether it
+ * has unsaved changes. The generic parameter tables say nothing more.
+ */
+registerCardCustomization('unreal_get_current_level_info', {
+  render: ({ operation, tr }) => {
+    const payload = recordPayload(operation)
+    if (payload === undefined) return undefined
+    const levelPath = textFrom(payload, ['levelPath', 'LevelPath'])
+    const levelName = textFrom(payload, ['levelName', 'LevelName'])
+    const dirty = boolFrom(payload, ['dirty', 'bDirty'])
+    const rows = [
+      ...(levelPath === undefined ? [] : [{ label: tr('custom.level.path'), value: levelPath }]),
+      ...(levelName === undefined ? [] : [{ label: tr('custom.level.name'), value: levelName }]),
+      ...(dirty === undefined ? [] : [{ label: tr('custom.level.dirty'), value: dirty ? tr('raw.yes') : tr('raw.no') }]),
+    ]
+    if (rows.length === 0) return undefined
+    return (
+      <div className={css.detailSection} data-unreal-level-info>
+        <KeyValueRows rows={rows} />
+      </div>
+    )
+  },
+})
+
+/** One recorded nested-JSON text as a compact readable value. */
+function nestedValueText(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  try {
+    return formatValue(JSON.parse(text) as unknown)
+  } catch {
+    return text
+  }
+}
+
+/**
+ * A template-widget property write: which widget, which property, and the value
+ * that was written. The record carries all three in its params.
+ */
+registerCardCustomization('unreal_set_umg_widget_property', {
+  render: ({ operation, tr }) => {
+    const params = isRecordValue(operation.params) ? operation.params : undefined
+    if (params === undefined) return undefined
+    const widget = textFrom(params, ['widget'])
+    const propertyPath = textFrom(params, ['propertyPath'])
+    const value = nestedValueText(textFrom(params, ['valueJson']))
+    const rows = [
+      ...(widget === undefined ? [] : [{ label: tr('custom.mutation.widget'), value: shortObjectName(widget) ?? widget }]),
+      ...(propertyPath === undefined ? [] : [{ label: tr('custom.mutation.property'), value: propertyPath }]),
+      ...(value === undefined ? [] : [{ label: tr('custom.mutation.value'), value }]),
+    ]
+    if (rows.length === 0) return undefined
+    return (
+      <div className={css.detailSection} data-unreal-widget-property-write>
+        <KeyValueRows rows={rows} />
+      </div>
+    )
+  },
+})
+
+/**
+ * A panel-slot property write: which slot, which property, and the value that was
+ * written. Same shape as the widget-property card, with the slot named instead.
+ */
+registerCardCustomization('unreal_set_umg_widget_slot_property', {
+  render: ({ operation, tr }) => {
+    const params = isRecordValue(operation.params) ? operation.params : undefined
+    if (params === undefined) return undefined
+    const slot = textFrom(params, ['slot'])
+    const propertyPath = textFrom(params, ['propertyPath'])
+    const value = nestedValueText(textFrom(params, ['valueJson']))
+    const rows = [
+      ...(slot === undefined ? [] : [{ label: tr('custom.mutation.slot'), value: shortObjectName(slot) ?? slot }]),
+      ...(propertyPath === undefined ? [] : [{ label: tr('custom.mutation.property'), value: propertyPath }]),
+      ...(value === undefined ? [] : [{ label: tr('custom.mutation.value'), value }]),
+    ]
+    if (rows.length === 0) return undefined
+    return (
+      <div className={css.detailSection} data-unreal-widget-slot-property-write>
+        <KeyValueRows rows={rows} />
+      </div>
+    )
+  },
+})
+
+/**
+ * A DataTable's shape: the row struct it declares and the row names as the list.
+ * The title already names the table asset, so the body is the rows themselves.
+ */
+registerCardCustomization('unreal_get_datatable_info', {
+  render: ({ operation, tr }) => {
+    const result = isRecordValue(operation.result) ? operation.result : undefined
+    if (result === undefined) return undefined
+    const rawNames = Array.isArray(result['rowNames']) ? result['rowNames'] : []
+    const rowStructType = textFrom(result, ['rowStructType'])
+    const rows: ListCardRow[] = rawNames.map((name, index) => ({
+      key: `${String(index)}-${String(name)}`,
+      text: String(name),
+    }))
+    return (
+      <ListCard
+        summary={rowStructType === undefined ? undefined : fillTemplate(tr('custom.datatable.struct'), { name: rowStructType })}
+        rows={rows}
+        emptyText={tr('custom.datatable.empty')}
+      />
+    )
+  },
+})
+
+/** A DataTable row read: the row struct's fields as JSON, or a note that it is gone. */
+registerCardCustomization('unreal_get_datatable_row', {
+  render: ({ operation, tr }) => {
+    const result = isRecordValue(operation.result) ? operation.result : undefined
+    if (result === undefined) return undefined
+    if (result['found'] !== true) {
+      return <div className={css.detailNote}>{tr('custom.datatable.rowMissing')}</div>
+    }
+    const rowJson = textFrom(result, ['rowJson'])
+    if (rowJson === undefined) return undefined
+    return (
+      <div className={css.detailSection} data-unreal-datatable-row>
+        <TypeScriptCodeBlock code={rowJson} />
+      </div>
+    )
+  },
+})
+
+/** The body of a DataTable row write: which table and row, plus the JSON written. */
+function datatableWriteBody(operation: OperationView, tr: Tr, includeJson: boolean): ReactNode {
+  const params = isRecordValue(operation.params) ? operation.params : undefined
+  const table = textFrom(params, ['dataTable'])
+  const rowName = textFrom(params, ['rowName'])
+  const rows = [
+    ...(table === undefined ? [] : [{ label: tr('custom.datatable.table'), value: table }]),
+    ...(rowName === undefined ? [] : [{ label: tr('custom.datatable.rowName'), value: rowName }]),
+  ]
+  if (rows.length === 0) return undefined
+  const rowJson = includeJson ? textFrom(params, ['rowJson']) : undefined
+  return (
+    <div className={css.detailSection} data-unreal-datatable-write>
+      <KeyValueRows rows={rows} />
+      {rowJson === undefined ? null : <TypeScriptCodeBlock code={rowJson} />}
+    </div>
+  )
+}
+
+registerCardCustomization('unreal_set_datatable_row', {
+  render: ({ operation, tr }) => datatableWriteBody(operation, tr, true),
+})
+
+registerCardCustomization('unreal_add_datatable_row', {
+  render: ({ operation, tr }) => datatableWriteBody(operation, tr, true),
+})
+
+registerCardCustomization('unreal_remove_datatable_row', {
+  render: ({ operation, tr }) => datatableWriteBody(operation, tr, false),
 })
 
 /**

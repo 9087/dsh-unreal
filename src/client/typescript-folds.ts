@@ -111,6 +111,11 @@ export function buildCodeFolds(lines: readonly string[]): CodeFold[] {
       count = body.filter(line => line.trim() !== '' && !REGION_END.test(line)).length
     } else if (region.kind === 'methods') {
       count = folds.filter(fold => fold.startLine > region.startLine && fold.startLine < region.endLine).length
+    } else {
+      // A plain region counts its own body lines: generated C++ groups its
+      // declarations in regions that are not function bodies, and "0 lines"
+      // would be a lie.
+      count = body.filter(line => line.trim() !== '' && !REGION_END.test(line)).length
     }
     folds.push({ ...region, count })
   }

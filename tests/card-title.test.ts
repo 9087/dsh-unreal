@@ -84,23 +84,23 @@ describe('actionTitle (English)', () => {
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_struct_info', targetType: 'struct(/Script/CoreUObject.Vector)' }), tr),
-      'Get Vector Struct Info',
+      'Get Struct Info for Vector',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_class_info', targetType: 'class(/Script/Engine.StaticMeshComponent)' }), tr),
-      'Get StaticMeshComponent Class Info',
+      'Get Class Info for StaticMeshComponent',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_function_info', targetType: 'class(/Script/Engine.StaticMeshComponent)', functionName: 'GetClosestPointOnCollision' }), tr),
-      'Get StaticMeshComponent.GetClosestPointOnCollision Function Info',
+      'Get Function Info for StaticMeshComponent.GetClosestPointOnCollision',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_type', propertyPath: 'RelativeLocation' }), tr),
-      'Get Property Type: RelativeLocation',
+      'Get Property Type for RelativeLocation',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_type', propertyPath: 'bHidden', propertyType: 'bool' }), tr),
-      'Get Property Type: bHidden',
+      'Get Property Type for bHidden',
     )
     assert.equal(
       actionTitle(operation({
@@ -109,11 +109,11 @@ describe('actionTitle (English)', () => {
         propertyPath: 'bHidden',
         propertyType: 'bool',
       }), tr),
-      'Get Property Type: StaticMeshComponent.bHidden',
+      'Get Property Type for StaticMeshComponent.bHidden',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_object_class', objectPath: CUBE }), tr),
-      'Get Cube_1 Class Info',
+      'Get Class Info for Cube_1',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_value', objectPath: CUBE, propertyPath: 'RelativeLocation' }), tr),
@@ -142,7 +142,7 @@ describe('actionTitle (English)', () => {
         tool: 'unreal_get_function_info',
         params: { type: 'class(/Script/Engine.Actor)', functionName: 'K2_DestroyActor' },
       }), tr),
-      'Get Actor.K2_DestroyActor Function Info',
+      'Get Function Info for Actor.K2_DestroyActor',
     )
   })
 
@@ -157,11 +157,11 @@ describe('actionTitle (English)', () => {
   it('names the target in Asset Info and Blueprint Info titles', () => {
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_asset_info', params: { assetPath: '/Game/UI/WBP_Tetris.WBP_Tetris' } }), tr),
-      'Get Asset Info: /Game/UI/WBP_Tetris.WBP_Tetris',
+      'Get Asset Info for /Game/UI/WBP_Tetris.WBP_Tetris',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_blueprint_info', params: { blueprint: '/Game/UI/WBP_Tetris' } }), tr),
-      'Get Blueprint Info: /Game/UI/WBP_Tetris',
+      'Get Blueprint Info for /Game/UI/WBP_Tetris',
     )
   })
 
@@ -286,11 +286,11 @@ describe('actionTitle (Chinese, exact strings)', () => {
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_type', propertyPath: 'RelativeLocation' }), tr),
-      '获取属性类型：RelativeLocation',
+      '获取 RelativeLocation 的属性类型',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_type', propertyPath: 'bHidden', propertyType: 'bool' }), tr),
-      '获取属性类型：bHidden',
+      '获取 bHidden 的属性类型',
     )
     assert.equal(
       actionTitle(operation({
@@ -299,7 +299,7 @@ describe('actionTitle (Chinese, exact strings)', () => {
         propertyPath: 'bHidden',
         propertyType: 'bool',
       }), tr),
-      '获取属性类型：StaticMeshComponent.bHidden',
+      '获取 StaticMeshComponent.bHidden 的属性类型',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_object_class', objectPath: CUBE }), tr),

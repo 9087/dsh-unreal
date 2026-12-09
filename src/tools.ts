@@ -159,6 +159,11 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_unload_asset',
   'unreal_import_texture',
   'unreal_import_font',
+  'unreal_get_datatable_info',
+  'unreal_get_datatable_row',
+  'unreal_set_datatable_row',
+  'unreal_add_datatable_row',
+  'unreal_remove_datatable_row',
   'unreal_create_widget_blueprint',
   'unreal_add_root_widget',
   'unreal_get_umg_widget_tree',
@@ -3484,6 +3489,157 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
+  // ----- DataTable rows (asset-level row reads and writes) -----
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_get_datatable_info',
+    description:
+      'Describe one DataTable asset: its row struct (canonical Type and object path), how many rows it holds, up to 2048 row names, and whether its package has unsaved changes. Use the row struct Type with unreal_get_struct_info to learn the fields before writing a row.',
+    parameters: {
+      dataTable: {
+        type: 'string',
+        required: true,
+        description: 'DataTable object path ("/Game/Data/DT_X.DT_X") or long package name ("/Game/Data/DT_X").',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      return await audited(deps, exec, { tool: 'unreal_get_datatable_info', params: { dataTable: dataTable } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'GetDataTableInfo', { DataTable: dataTable })
+        const value = {
+          dataTable: dataTable,
+          tablePath: structString(result.payload, 'TablePath'),
+          rowStructType: structString(result.payload, 'RowStructType'),
+          rowStructPath: structString(result.payload, 'RowStructPath'),
+          rowCount: structNumber(result.payload, 'RowCount'),
+          rowNames: payloadStringArray(result.payload, 'RowNames'),
+          rowNamesTruncated: structBool(result.payload, 'bRowNamesTruncated'),
+          dirty: structBool(result.payload, 'bDirty'),
+          functionName: 'GetDataTableInfo',
+        }
+        return { value, resultSummary: `${String(value.rowCount)} rows` }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_get_datatable_row',
+    description:
+      'Read one DataTable row as JSON. The row struct decides the keys (a name field is a string, enums are numbers, nested structs are objects). "found" is data: a missing row is not an error.',
+    parameters: {
+      dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
+      rowName: { type: 'string', required: true, description: 'Row name, e.g. "Sword_01".' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: typeof value.rowJson === 'string' && value.rowJson !== '' ? value.rowJson : JSON.stringify(value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      const rowName = requiredString(args.rowName, 'rowName')
+      return await audited(deps, exec, { tool: 'unreal_get_datatable_row', params: { dataTable: dataTable, rowName: rowName } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'GetDataTableRow', { DataTable: dataTable, RowName: rowName })
+        const found = structBool(result.payload, 'bFound')
+        const rowJson = structString(result.payload, 'OutRowJson')
+        const parsed = found && rowJson !== '' ? parseNestedJson(rowJson, 'OutRowJson') : undefined
+        return {
+          value: {
+            dataTable: dataTable,
+            rowName: rowName,
+            found: found,
+            rowJson: rowJson,
+            ...(parsed === undefined ? {} : { row: parsed.value }),
+            functionName: 'GetDataTableRow',
+          },
+          resultSummary: found ? `row ${rowName} read` : `row ${rowName} not found`,
+        }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_set_datatable_row',
+    description:
+      'Replace one existing DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_add_datatable_row).',
+    parameters: {
+      dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
+      rowName: { type: 'string', required: true, description: 'Row name to replace.' },
+      rowJson: { type: 'string', required: true, description: 'The whole row as one JSON object.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `row ${String(value.rowName)} replaced` }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      const rowName = requiredString(args.rowName, 'rowName')
+      const rowJson = requiredString(args.rowJson, 'rowJson')
+      return await audited(deps, exec, { tool: 'unreal_set_datatable_row', params: { dataTable: dataTable, rowName: rowName, rowJson: rowJson } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'SetDataTableRow', { DataTable: dataTable, RowName: rowName, RowJson: rowJson })
+        return {
+          value: { dataTable: dataTable, rowName: rowName, changed: payloadBool(result.payload), functionName: 'SetDataTableRow' },
+          resultSummary: `row ${rowName} replaced`,
+        }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_add_datatable_row',
+    description:
+      'Add one DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row already exists (use unreal_set_datatable_row).',
+    parameters: {
+      dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
+      rowName: { type: 'string', required: true, description: 'New row name.' },
+      rowJson: { type: 'string', required: true, description: 'The whole row as one JSON object.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `row ${String(value.rowName)} added` }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      const rowName = requiredString(args.rowName, 'rowName')
+      const rowJson = requiredString(args.rowJson, 'rowJson')
+      return await audited(deps, exec, { tool: 'unreal_add_datatable_row', params: { dataTable: dataTable, rowName: rowName, rowJson: rowJson } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'AddDataTableRow', { DataTable: dataTable, RowName: rowName, RowJson: rowJson })
+        return {
+          value: { dataTable: dataTable, rowName: rowName, added: payloadBool(result.payload), functionName: 'AddDataTableRow' },
+          resultSummary: `row ${rowName} added`,
+        }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_remove_datatable_row',
+    description:
+      'Remove one DataTable row. Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_get_datatable_info to list the row names).',
+    parameters: {
+      dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
+      rowName: { type: 'string', required: true, description: 'Row name to remove.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `row ${String(value.rowName)} removed` }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      const rowName = requiredString(args.rowName, 'rowName')
+      return await audited(deps, exec, { tool: 'unreal_remove_datatable_row', params: { dataTable: dataTable, rowName: rowName } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'RemoveDataTableRow', { DataTable: dataTable, RowName: rowName })
+        return {
+          value: { dataTable: dataTable, rowName: rowName, removed: payloadBool(result.payload), functionName: 'RemoveDataTableRow' },
+          resultSummary: `row ${rowName} removed`,
+        }
+      })
+    },
+  }))
+
   ctx.tools.register(defineTool({
     name: 'unreal_import_texture',
     description:
@@ -4466,6 +4622,7 @@ const EDITOR_AUTOMATION_LIBRARIES = {
   umg: '/Script/EditorAutomation.Default__EditorAutomationUMGLibrary',
   umgEditor: '/Script/EditorAutomation.Default__EditorAutomationUMGEditorLibrary',
   material: '/Script/EditorAutomation.Default__EditorAutomationMaterialLibrary',
+  dataTable: '/Script/EditorAutomation.Default__EditorAutomationDataTableLibrary',
 } as const
 
 /** Nested-JSON payload of one EditorAutomation call plus its raw text and Type. */

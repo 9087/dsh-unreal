@@ -52,4 +52,19 @@ describe('buildCodeFolds', () => {
     assert.equal(methods.defaultCollapsed, true)
     assert.equal(methods.count, 2)
   })
+
+  it('counts a plain region body, so a declaration group is not reported as 0 lines', () => {
+    const code = [
+      '// #region BlueprintCallable functions',
+      '    void SetText();',
+      '    void GetText();',
+      '',
+      '// #endregion',
+    ]
+    const folds = buildCodeFolds(code)
+    const region = folds.find(fold => fold.kind === 'region')
+    assert.ok(region !== undefined)
+    assert.equal(region.count, 2)
+    assert.equal(region.defaultCollapsed, true)
+  })
 })

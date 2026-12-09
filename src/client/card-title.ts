@@ -285,6 +285,26 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const blueprint = paramText(operation, 'blueprint') ?? ''
       return blueprint === '' ? tr('tool.delete_blueprint') : fill(tr('card.deleteBlueprint'), { name: blueprint })
     }
+    case 'unreal_get_datatable_info': {
+      const table = paramText(operation, 'dataTable') ?? ''
+      return table === '' ? tr('tool.get_datatable_info') : fill(tr('card.datatableInfo'), { name: table })
+    }
+    case 'unreal_get_datatable_row': {
+      const rowName = paramText(operation, 'rowName') ?? ''
+      return rowName === '' ? tr('tool.get_datatable_row') : fill(tr('card.datatableRow'), { name: rowName })
+    }
+    case 'unreal_set_datatable_row': {
+      const rowName = paramText(operation, 'rowName') ?? ''
+      return rowName === '' ? tr('tool.set_datatable_row') : fill(tr('card.datatableSetRow'), { name: rowName })
+    }
+    case 'unreal_add_datatable_row': {
+      const rowName = paramText(operation, 'rowName') ?? ''
+      return rowName === '' ? tr('tool.add_datatable_row') : fill(tr('card.datatableAddRow'), { name: rowName })
+    }
+    case 'unreal_remove_datatable_row': {
+      const rowName = paramText(operation, 'rowName') ?? ''
+      return rowName === '' ? tr('tool.remove_datatable_row') : fill(tr('card.datatableRemoveRow'), { name: rowName })
+    }
     case 'unreal_start_pie': {
       const params = operation.params !== null && typeof operation.params === 'object' && !Array.isArray(operation.params)
         ? operation.params as Record<string, unknown>
