@@ -576,6 +576,45 @@ registerCardCustomization('unreal_remove_datatable_row', {
   render: ({ operation, tr }) => datatableWriteBody(operation, tr, false),
 })
 
+/** A DataTable creation: where it landed, the row struct it was given and whether it was saved. */
+registerCardCustomization('unreal_create_datatable', {
+  render: ({ operation, tr }) => {
+    const params = isRecordValue(operation.params) ? operation.params : undefined
+    const assetPath = textFrom(params, ['assetPath'])
+    const rowStructType = textFrom(params, ['rowStructType'])
+    const saved = params?.['save'] === true
+    const rows = [
+      ...(assetPath === undefined ? [] : [{ label: tr('custom.datatable.path'), value: assetPath }]),
+      ...(rowStructType === undefined || rowStructType === '' ? [] : [{ label: tr('custom.datatable.rowStructType'), value: rowStructType }]),
+      { label: tr('custom.datatable.saved'), value: saved ? tr('raw.yes') : tr('raw.no') },
+    ]
+    return (
+      <div className={css.detailSection} data-unreal-datatable-create>
+        <KeyValueRows rows={rows} />
+      </div>
+    )
+  },
+})
+
+/** A DataTable deletion: the target and whether the asset really went away. */
+registerCardCustomization('unreal_delete_datatable', {
+  render: ({ operation, tr }) => {
+    const params = isRecordValue(operation.params) ? operation.params : undefined
+    const result = isRecordValue(operation.result) ? operation.result : undefined
+    const table = textFrom(params, ['dataTable'])
+    const deleted = result?.['deleted'] === true
+    const rows = [
+      ...(table === undefined ? [] : [{ label: tr('custom.datatable.table'), value: table }]),
+      { label: tr('custom.datatable.deleted'), value: deleted ? tr('raw.yes') : tr('raw.no') },
+    ]
+    return (
+      <div className={css.detailSection} data-unreal-datatable-delete>
+        <KeyValueRows rows={rows} />
+      </div>
+    )
+  },
+})
+
 /**
  * The payload object of one record: the RC call's `OutInfo`, a nested `result`, or the
  * tool result itself.

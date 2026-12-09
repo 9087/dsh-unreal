@@ -169,7 +169,7 @@ describe('registerTools', () => {
     registerTools(fakeHost(tools), makeDeps(kitFetch([{}]), store))
 
     assert.deepEqual([...tools.keys()].sort(), [...OWNED_TOOLS].sort())
-    assert.equal(tools.size, 115)
+    assert.equal(tools.size, 117)
     assert.ok(tools.has('unreal_get_editor_info'))
     assert.ok(tools.has('unreal_send_key'))
     assert.ok(tools.has('unreal_wrap_umg_widget'))

@@ -305,6 +305,14 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const rowName = paramText(operation, 'rowName') ?? ''
       return rowName === '' ? tr('tool.remove_datatable_row') : fill(tr('card.datatableRemoveRow'), { name: rowName })
     }
+    case 'unreal_create_datatable': {
+      const assetPath = paramText(operation, 'assetPath') ?? ''
+      return assetPath === '' ? tr('tool.create_datatable') : fill(tr('card.createDatatable'), { name: assetPath })
+    }
+    case 'unreal_delete_datatable': {
+      const table = paramText(operation, 'dataTable') ?? ''
+      return table === '' ? tr('tool.delete_datatable') : fill(tr('card.deleteDatatable'), { name: table })
+    }
     case 'unreal_start_pie': {
       const params = operation.params !== null && typeof operation.params === 'object' && !Array.isArray(operation.params)
         ? operation.params as Record<string, unknown>

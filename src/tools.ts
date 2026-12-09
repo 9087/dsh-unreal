@@ -164,6 +164,8 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_set_datatable_row',
   'unreal_add_datatable_row',
   'unreal_remove_datatable_row',
+  'unreal_create_datatable',
+  'unreal_delete_datatable',
   'unreal_create_widget_blueprint',
   'unreal_add_root_widget',
   'unreal_get_umg_widget_tree',
@@ -3529,7 +3531,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
   ctx.tools.register(defineTool({
     name: 'unreal_get_datatable_row',
     description:
-      'Read one DataTable row as JSON. The row struct decides the keys (a name field is a string, enums are numbers, nested structs are objects). "found" is data: a missing row is not an error.',
+      'Read one DataTable row as JSON. The row struct decides the keys (on UE 5.8 the converter writes camelCase keys and enum names; a name field is a string, nested structs are objects). "found" is data: a missing row is not an error.',
     parameters: {
       dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
       rowName: { type: 'string', required: true, description: 'Row name, e.g. "Sword_01".' },
@@ -3564,7 +3566,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
   ctx.tools.register(defineTool({
     name: 'unreal_set_datatable_row',
     description:
-      'Replace one existing DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_add_datatable_row).',
+      'Replace one existing DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields; enum fields accept a number or the entry name). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_add_datatable_row).',
     parameters: {
       dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
       rowName: { type: 'string', required: true, description: 'Row name to replace.' },
@@ -3591,7 +3593,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
   ctx.tools.register(defineTool({
     name: 'unreal_add_datatable_row',
     description:
-      'Add one DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row already exists (use unreal_set_datatable_row).',
+      'Add one DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields; enum fields accept a number or the entry name). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row already exists (use unreal_set_datatable_row).',
     parameters: {
       dataTable: { type: 'string', required: true, description: 'DataTable object path or long package name.' },
       rowName: { type: 'string', required: true, description: 'New row name.' },
@@ -3635,6 +3637,86 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         return {
           value: { dataTable: dataTable, rowName: rowName, removed: payloadBool(result.payload), functionName: 'RemoveDataTableRow' },
           resultSummary: `row ${rowName} removed`,
+        }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_create_datatable',
+    description:
+      'Create one DataTable asset. Without save the new asset stays unsaved in the content browser; pass rowStructType (a canonical struct Type or a struct object path) so rows can be written right away, or omit it to create a table without a row struct.',
+    parameters: {
+      assetPath: {
+        type: 'string',
+        required: true,
+        description: 'Content path ("/Game/Data/DT_X") or object path ("/Game/Data/DT_X.DT_X").',
+      },
+      rowStructType: {
+        type: 'string',
+        description: 'Canonical struct Type ("struct(/Script/Module.Name)") or struct object path; omit to create a table without a row struct.',
+      },
+      replaceExisting: {
+        type: 'boolean',
+        description: 'Replace an existing asset at that path.',
+      },
+      save: {
+        type: 'boolean',
+        description: 'Write the package to disk immediately.',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `DataTable created: ${String(value.tablePath)}` }],
+    },
+    async execute(args, exec) {
+      const assetPath = requiredString(args.assetPath, 'assetPath')
+      const rowStructType = typeof args.rowStructType === 'string' ? args.rowStructType : ''
+      const replaceExisting = args.replaceExisting === true
+      const save = args.save === true
+      return await audited(
+        deps,
+        exec,
+        { tool: 'unreal_create_datatable', params: { assetPath: assetPath, rowStructType: rowStructType, replaceExisting: replaceExisting, save: save } },
+        async () => {
+          const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'CreateDataTable', {
+            AssetPath: assetPath,
+            RowStructType: rowStructType,
+            bReplaceExisting: replaceExisting,
+            bSave: save,
+          })
+          const tablePath = typeof result.payload === 'string' ? result.payload : ''
+          return {
+            value: { assetPath: assetPath, rowStructType: rowStructType, replaceExisting: replaceExisting, save: save, tablePath: tablePath, functionName: 'CreateDataTable' },
+            resultSummary: 'DataTable created',
+          }
+        },
+      )
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_delete_datatable',
+    description:
+      'Delete one DataTable asset and its package (object path or package name). This is a destructive write: the asset is removed from disk, not just from memory.',
+    parameters: {
+      dataTable: {
+        type: 'string',
+        required: true,
+        description: 'DataTable object path ("/Game/Data/DT_X.DT_X") or long package name ("/Game/Data/DT_X").',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `DataTable deleted: ${String(value.dataTable)}` }],
+    },
+    async execute(args, exec) {
+      const dataTable = requiredString(args.dataTable, 'dataTable')
+      return await audited(deps, exec, { tool: 'unreal_delete_datatable', params: { dataTable: dataTable } }, async () => {
+        const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'DeleteDataTable', { DataTable: dataTable })
+        return {
+          value: { dataTable: dataTable, deleted: payloadBool(result.payload), functionName: 'DeleteDataTable' },
+          resultSummary: 'DataTable deleted',
         }
       })
     },

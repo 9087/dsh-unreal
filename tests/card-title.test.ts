@@ -165,6 +165,17 @@ describe('actionTitle (English)', () => {
     )
   })
 
+  it('names the asset in DataTable create and delete titles', () => {
+    assert.equal(
+      actionTitle(operation({ tool: 'unreal_create_datatable', params: { assetPath: '/Game/Data/DT_X' } }), tr),
+      'Create DataTable: /Game/Data/DT_X',
+    )
+    assert.equal(
+      actionTitle(operation({ tool: 'unreal_delete_datatable', params: { dataTable: '/Game/Data/DT_X' } }), tr),
+      'Delete DataTable: /Game/Data/DT_X',
+    )
+  })
+
   it('names the widget in a widget screenshot title', () => {
     assert.equal(
       actionTitle(operation({ tool: 'unreal_capture_widget_screenshot', params: { objectPath: '/Game/UI/WBP_Tetris.WBP_Tetris_C' } }), tr),
