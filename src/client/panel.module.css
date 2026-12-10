@@ -1851,3 +1851,534 @@
   text-align: center;
   opacity: 0.9;
 }
+
+/* ── toolchain banner ───────────────────────────────────────────────────── */
+
+.toolchainStrip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  background: rgba(128, 128, 128, 0.08);
+  min-width: 0;
+}
+
+.toolchainDot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(128, 128, 128, 0.7);
+}
+
+.toolchainDot[data-state='loading'] { background: rgba(128, 128, 128, 0.7); }
+.toolchainDot[data-state='failed'],
+.toolchainDot[data-state='disconnected'] { background: rgba(160, 120, 40, 0.9); }
+.toolchainDot[data-state='not-installed'] { background: rgba(200, 80, 60, 0.9); }
+.toolchainDot[data-state='update-available'] { background: rgba(60, 140, 220, 0.9); }
+.toolchainDot[data-state='local-changes'] { background: rgba(200, 150, 40, 0.95); }
+.toolchainDot[data-state='current'] { background: rgba(70, 170, 90, 0.95); }
+
+.toolchainText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolchainNotice {
+  flex: 0 0 auto;
+  opacity: 0.75;
+  font-size: 11px;
+}
+
+.toolchainNotice[data-tone='error'] { color: rgba(220, 100, 80, 0.95); }
+
+.toolchainLink {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 2px;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.toolchainLink:hover { opacity: 1; text-decoration: underline; }
+
+.toolchainAction {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.16);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.toolchainAction:hover:enabled { background: rgba(128, 128, 128, 0.28); }
+.toolchainAction:disabled { opacity: 0.5; cursor: default; }
+
+.toolchainOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.toolchainModal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: var(--dsw-alias-tooltip-bg, #ffffff);
+  color: inherit;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+}
+
+.toolchainModalTitle {
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.toolchainFacts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.toolchainFacts dt { opacity: 0.65; white-space: nowrap; }
+.toolchainFacts dd { margin: 0; overflow-wrap: anywhere; }
+
+.toolchainModalFooter {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+/* ── toolchain list (white base, one row per repository) ─────────────────── */
+
+.toolchainStrip {
+  display: block;
+  background: #ffffff;
+  color: #1f2328;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.toolchainItem {
+  display: block;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  min-width: 0;
+}
+
+.toolchainItem:last-child { border-bottom: 0; padding-bottom: 2px; }
+
+.toolchainItemHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.toolchainItemName {
+  font-weight: 600;
+}
+
+.toolchainKind {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 6px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  border-radius: 999px;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.toolchainItemStatus {
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.toolchainItemDesc {
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.toolchainItemMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  font-family: var(--dsh-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  color: rgba(0, 0, 0, 0.5);
+  overflow-wrap: anywhere;
+}
+
+.toolchainWarn {
+  font-size: 11px;
+  color: #a15c00;
+}
+
+.toolchainSpacer {
+  flex: 1 1 auto;
+}
+
+.toolchainNotice {
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: #2e7d32;
+}
+
+.toolchainLink {
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.toolchainLink:hover {
+  color: rgba(0, 0, 0, 0.9);
+}
+
+.toolchainAction {
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  background: #f3f4f6;
+  color: #1f2328;
+}
+
+.toolchainAction:hover:enabled { background: #e7e9ec; }
+.toolchainAction:disabled { opacity: 0.45; cursor: default; }
+
+.toolchainModal {
+  background: #ffffff;
+  color: #1f2328;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+}
+
+.toolchainModalSub {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.toolchainPromptPreview {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #f6f8fa;
+  color: #1f2328;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* ── toolchain trigger button (lives in the Editor row) ──────────────────── */
+
+.toolchainTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.toolchainTrigger:hover { opacity: 1; background: rgba(128, 128, 128, 0.12); }
+
+/* ── toolchain dialog list items ─────────────────────────────────────────── */
+
+.toolchainDialogItem {
+  padding: 8px 0;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.toolchainDialogItem:first-of-type { border-top: 0; }
+
+.toolchainInlineFacts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
+.toolchainInlineFacts dt { color: rgba(0, 0, 0, 0.5); white-space: nowrap; }
+.toolchainInlineFacts dd { margin: 0; color: rgba(0, 0, 0, 0.72); overflow-wrap: anywhere; }
+
+.toolchainTrigger {
+  align-self: center;
+  gap: 2px;
+  padding: 0 4px;
+  height: 18px;
+  min-width: 22px;
+  justify-content: center;
+}
+
+.toolchainHint {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.toolchainItemName {
+  color: inherit;
+  text-decoration: none;
+}
+
+.toolchainItemName:hover {
+  text-decoration: underline;
+}
+
+.toolchainModalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.toolchainModalHeader .toolchainModalTitle {
+  margin-bottom: 0;
+}
+
+.toolchainCloseX {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0 4px;
+  background: none;
+  color: rgba(0, 0, 0, 0.5);
+  font: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toolchainCloseX:hover {
+  color: rgba(0, 0, 0, 0.9);
+}
+
+
+/* ── DataTable row (one record as a header/value grid) ───────────────────── */
+
+.datatableTableScroll {
+  overflow-x: auto;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 4px;
+}
+
+.datatableTable {
+  border-collapse: collapse;
+  min-width: max-content;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.datatableTable th,
+.datatableTable td {
+  padding: 3px 8px;
+  border-right: 1px solid rgba(128, 128, 128, 0.25);
+  border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.datatableTable th:last-child,
+.datatableTable td:last-child {
+  border-right: 0;
+}
+
+.datatableTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.datatableTable th {
+  background: rgba(128, 128, 128, 0.14);
+  font-weight: 600;
+  color: inherit;
+}
+
+.datatableTable td {
+  font-family: var(--dsh-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+/* Toolchain button matches the filter row's 24x24 toolbar button. */
+.toolchainTrigger {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.toolchainTrigger:hover {
+  opacity: 1;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.15));
+}
+
+/* The state dot rides the outer corner as a badge, outside the icon's bounds. */
+.toolchainTrigger .toolchainDot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 1.5px var(--dsw-alias-bg-base, #ffffff);
+}
+
+/* The row table hugs its columns instead of leaving a bordered empty tail. */
+.datatableTableScroll {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+}
+/* detailSection is a stretching flex column; opt out so the grid hugs columns. */
+.datatableTableScroll {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+}
+
+
+/* Toolchain dialog: fixed header/footer, the middle scrolls when it overflows. */
+.toolchainModal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.toolchainModalHeader,
+.toolchainModalFooter {
+  flex: 0 0 auto;
+}
+
+.toolchainModalFooter {
+  margin-top: 10px;
+}
+
+.toolchainModalBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
+/* Windows WebView/Chromium: keep the scrollbar a thin, theme-neutral strip. */
+.toolchainModalBody::-webkit-scrollbar {
+  width: 8px;
+}
+
+.toolchainModalBody::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.45);
+}
+
+.toolchainModalBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+
+/* Editor row: identity + toolchain button keep to the right edge. */
+.editorActions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.editorActions .editorIdentity {
+  margin-left: 0;
+}
+
+
+/* The Editor row centres its text and the toolchain button on one line. */
+.editorRow {
+  align-items: center;
+}
+
+
+/* Typed DataTable cells: checkbox, quoted string, enum name, nested struct. */
+.datatableBool {
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  opacity: 1;
+}
+
+.datatableString {
+  color: inherit;
+}
+
+.datatableEnum {
+  color: var(--dsw-alias-brand-primary, #4f7cff);
+}
+
+.datatableNested {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.datatableNestedRow {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px;
+  font-size: 11px;
+}
+
+.datatableNestedKey {
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+.datatableNestedValue {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Destructive action: same shape as the other buttons, red instead of grey. */
+.toolchainActionDanger {
+  border-color: rgba(196, 62, 50, 0.55);
+  background: rgba(196, 62, 50, 0.1);
+  color: #b3261e;
+}
+
+.toolchainActionDanger:hover:enabled {
+  background: rgba(196, 62, 50, 0.18);
+}

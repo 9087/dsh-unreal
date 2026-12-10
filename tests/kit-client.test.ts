@@ -90,6 +90,15 @@ describe('normalizeBaseUrl', () => {
   })
 })
 
+/** Dispatcher-shaped reply for one successful Ping ("pong" arrives in OutValue). */
+const PING_RESPONSE = JSON.stringify({
+  ReturnValue: {
+    ErrorCode: 0,
+    ReturnValueJson: '{"bSuccess":true,"ErrorCode":0,"ErrorMessage":"","Hint":""}',
+    OutParametersJson: '{"OutValue":"pong"}',
+  },
+})
+
 describe('EditorAutomationClient.call', () => {
   it('PUTs the EditorAutomation CDO call and unwraps ReturnValue', async () => {
     const { fetch, calls } = fakeFetch({ body: '{"ReturnValue":"pong"}' })
@@ -123,7 +132,7 @@ describe('EditorAutomationClient.call', () => {
   })
 
   it('sends the MD5 of a configured passphrase in the Passphrase header', async () => {
-    const { fetch, calls } = fakeFetch({ body: '{"ReturnValue":"pong"}' })
+    const { fetch, calls } = fakeFetch({ body: PING_RESPONSE })
     await client(fetch, 'hunter2').ping()
 
     assert.equal(hashPassphrase('hunter2'), '2ab96390c7dbe3439de74d0c9b0b1767')
@@ -131,7 +140,7 @@ describe('EditorAutomationClient.call', () => {
   })
 
   it('omits the Passphrase header when none is configured', async () => {
-    const { fetch, calls } = fakeFetch({ body: '{"ReturnValue":"pong"}' })
+    const { fetch, calls } = fakeFetch({ body: PING_RESPONSE })
     await client(fetch).ping()
 
     assert.equal((calls[0]!.init.headers as Record<string, string>)['Passphrase'], undefined)
@@ -164,7 +173,7 @@ describe('EditorAutomationClient.call', () => {
     const { fetch } = fakeFetch({ body: 'not json at all' })
     const error = await rejection(client(fetch).ping())
     assert.equal(error.code, 'rc/bad-response')
-    assert.match(error.message, /Ping/)
+    assert.match(error.message, /CallFunction|Ping/)
   })
 
   it('rejects a reply without ReturnValue as rc/bad-response', async () => {
@@ -225,7 +234,7 @@ describe('EditorAutomationClient.call', () => {
   it('does not send a request for an already-cancelled call', async () => {
     const controller = new AbortController()
     controller.abort()
-    const { fetch, calls } = fakeFetch({ body: '{"ReturnValue":"pong"}' })
+    const { fetch, calls } = fakeFetch({ body: PING_RESPONSE })
     const error = await rejection(client(fetch).ping(controller.signal))
     assert.equal(error.code, 'rc/cancelled')
     assert.equal(calls.length, 0)

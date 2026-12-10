@@ -26,6 +26,8 @@ import { classDefinition } from './class-definition.ts'
 import { shortObjectName } from './card-title.ts'
 import { formatValue, typeLeaf } from './format.ts'
 import { TypeScriptCodeBlock } from './typescript-code.tsx'
+import { DataTableRowTable } from './datatable-table.tsx'
+import { rowObjectFromJson, rowObjectFromResult } from './datatable-row.ts'
 import { typeLabel } from './type-label.ts'
 import { type WidgetClickModifier, type WidgetClickOptionsView, widgetClickEnumType, widgetClickOptions } from './widget-click.ts'
 import type { MsgKey } from './locales.ts'
@@ -529,11 +531,16 @@ registerCardCustomization('unreal_get_datatable_info', {
 
 /** A DataTable row read: the row struct's fields as JSON, or a note that it is gone. */
 registerCardCustomization('unreal_get_datatable_row', {
-  render: ({ operation, tr }) => {
+  render: ({ operation, tr, caller }) => {
     const result = isRecordValue(operation.result) ? operation.result : undefined
     if (result === undefined) return undefined
     if (result['found'] !== true) {
       return <div className={css.detailNote}>{tr('custom.datatable.rowMissing')}</div>
+    }
+    // A row is a record: paint it as the typed table it is (headers = fields).
+    const values = rowObjectFromResult(result)
+    if (values !== undefined) {
+      return <DataTableRowTable values={values} rowStructType={textFrom(result, ['rowStructType'])} dataTable={textFrom(result, ['dataTable'])} caller={caller} tr={tr} />
     }
     const rowJson = textFrom(result, ['rowJson'])
     if (rowJson === undefined) return undefined
@@ -546,7 +553,7 @@ registerCardCustomization('unreal_get_datatable_row', {
 })
 
 /** The body of a DataTable row write: which table and row, plus the JSON written. */
-function datatableWriteBody(operation: OperationView, tr: Tr, includeJson: boolean): ReactNode {
+function datatableWriteBody(operation: OperationView, tr: Tr, caller: RpcCaller | undefined, includeJson: boolean): ReactNode {
   const params = isRecordValue(operation.params) ? operation.params : undefined
   const table = textFrom(params, ['dataTable'])
   const rowName = textFrom(params, ['rowName'])
@@ -556,24 +563,29 @@ function datatableWriteBody(operation: OperationView, tr: Tr, includeJson: boole
   ]
   if (rows.length === 0) return undefined
   const rowJson = includeJson ? textFrom(params, ['rowJson']) : undefined
+  const values = rowObjectFromJson(rowJson)
+  const result = isRecordValue(operation.result) ? operation.result : undefined
+  const rowStructType = result === undefined ? undefined : textFrom(result, ['rowStructType'])
   return (
     <div className={css.detailSection} data-unreal-datatable-write>
       <KeyValueRows rows={rows} />
-      {rowJson === undefined ? null : <TypeScriptCodeBlock code={rowJson} />}
+      {values === undefined
+        ? (rowJson === undefined ? null : <TypeScriptCodeBlock code={rowJson} />)
+        : <DataTableRowTable values={values} rowStructType={rowStructType} dataTable={table} caller={caller} tr={tr} />}
     </div>
   )
 }
 
 registerCardCustomization('unreal_set_datatable_row', {
-  render: ({ operation, tr }) => datatableWriteBody(operation, tr, true),
+  render: ({ operation, tr, caller }) => datatableWriteBody(operation, tr, caller, true),
 })
 
 registerCardCustomization('unreal_add_datatable_row', {
-  render: ({ operation, tr }) => datatableWriteBody(operation, tr, true),
+  render: ({ operation, tr, caller }) => datatableWriteBody(operation, tr, caller, true),
 })
 
 registerCardCustomization('unreal_remove_datatable_row', {
-  render: ({ operation, tr }) => datatableWriteBody(operation, tr, false),
+  render: ({ operation, tr, caller }) => datatableWriteBody(operation, tr, caller, false),
 })
 
 /** A DataTable creation: where it landed, the row struct it was given and whether it was saved. */

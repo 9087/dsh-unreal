@@ -29,6 +29,7 @@ export type KitErrorCode =
   | 'rc/bad-response'
   | `rc/http-${number}`
   | `editorautomation/${string}`
+  | `unreal/${string}`
 
 /** One classified failure. */
 export class KitError extends Error {

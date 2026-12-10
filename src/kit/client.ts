@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto'
 import { KitError, classifyHttpFailure } from './errors.ts'
 import {
   EDITOR_AUTOMATION_CDO,
+  EDITOR_AUTOMATION_LIBRARIES,
   OBJECT_CALL_ROUTE,
   kitErrorCodeName,
 } from './types.ts'
@@ -122,13 +123,19 @@ export class EditorAutomationClient {
    * @returns the probe's return value.
    */
   async ping(signal?: AbortSignal): Promise<string> {
-    const returned = await this.call('Ping', {}, signal)
-    if (typeof returned !== 'string') {
-      throw new KitError('rc/bad-response', `Ping answered ${describe(returned)} instead of "pong".`, {
-        detail: bounded(JSON.stringify(returned) ?? String(returned)),
+    // Route through the dispatcher like every other tool: `Ping` returns the
+    // standard result envelope with "pong" in its `OutValue` out parameter.
+    const result = await this.invoke(EDITOR_AUTOMATION_LIBRARIES.core, 'Ping', {}, signal)
+    const out = result.outParameters
+    const value = out !== null && typeof out === 'object' && !Array.isArray(out)
+      ? (out as Record<string, unknown>)['OutValue']
+      : undefined
+    if (typeof value !== 'string' || value !== 'pong') {
+      throw new KitError('rc/bad-response', `Ping answered ${describe(value)} instead of "pong".`, {
+        detail: bounded(JSON.stringify(value) ?? String(value)),
       })
     }
-    return returned
+    return value
   }
 
   /**

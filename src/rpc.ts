@@ -21,6 +21,7 @@ import { classTypeFromObjectPath } from './kit/type-derive.ts'
 import type { OperationRecord, SessionGroup } from './records.ts'
 import { readScreenshotDataUrl } from './screenshots.ts'
 import type { UnrealStore } from './store.ts'
+import type { ToolchainReport } from './toolchain.ts'
 
 /** Channel name the client calls. Kept in sync with `src/client/wire.ts`. */
 export const UNREAL_CHANNEL = '/dsh-unreal'
@@ -146,6 +147,20 @@ export interface HistoryChannelDeps {
    * being packed (depth-limited) into every record.
    */
   readonly reflection?: ReflectionService | undefined
+  /**
+   * Read-only detection of the connected project's EditorAutomation installation:
+   * the panel's install/update banner reads it. Absent means the banner shows
+   * nothing (a host composed without the probe).
+   */
+  readonly toolchain?: { report(signal?: AbortSignal): Promise<ToolchainReport> } | undefined
+  /**
+   * Resolve one DataTable's row struct Type on demand.
+   *
+   * Old history records predate the row tools carrying `rowStructType`, but the
+   * table path is in the record; this lets the card still render typed cells
+   * (checkbox, enum name, nested struct) for rows written yesterday.
+   */
+  readonly datatableRowStruct?: ((dataTable: string, signal?: AbortSignal) => Promise<string | undefined>) | undefined
 }
 
 /** Build one channel failure. */
@@ -374,6 +389,28 @@ export function registerHistoryChannel(ctx: Context, deps: HistoryChannelDeps): 
                   : { displayNameText: resolved.value.displayNameText }),
               },
             }
+          } catch (error: unknown) {
+            return rpcError(error instanceof Error ? error.message : String(error))
+          }
+        }
+        case 'toolchain': {
+          // Read-only install/update detection for the panel banner. It never
+          // mutates the project; the reply also carries the prompt the banner's
+          // button sends into the conversation, so the agent owns every change.
+          if (deps.toolchain === undefined) return rpcError('Toolchain detection is unavailable.')
+          try {
+            return { ok: true, value: await deps.toolchain.report(signal) }
+          } catch (error: unknown) {
+            return rpcError(error instanceof Error ? error.message : String(error))
+          }
+        }
+        case 'datatableRowStruct': {
+          const dataTable = stringField(payload, 'dataTable')
+          if (dataTable === undefined) return rpcError('dataTable is required.')
+          if (deps.datatableRowStruct === undefined) return rpcError('Row struct lookup is unavailable.')
+          try {
+            const rowStructType = await deps.datatableRowStruct(dataTable, signal)
+            return { ok: true, value: { rowStructType: rowStructType ?? '' } }
           } catch (error: unknown) {
             return rpcError(error instanceof Error ? error.message : String(error))
           }

@@ -73,6 +73,14 @@ export interface ToolDeps {
   readonly now: () => number
   /** Host warning sink, for adapter mistakes that must be fixed in code (optional in tests). */
   readonly warn?: ((line: string) => void) | undefined
+  /**
+   * Resolve when the editor-side dependency every tool needs is present.
+   *
+   * Absent in unit tests (a fake transport needs no prerequisite) and in a host
+   * that composes no requirement checker; the failure is a classified
+   * `rc/unreachable` or `unreal/editor-automation-missing` otherwise.
+   */
+  readonly ensureEditor?: (() => Promise<void>) | undefined
 }
 
 /** Every tool name this plugin owns. */
@@ -196,6 +204,27 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_set_umg_widget_slot_property',
 ])
 
+/**
+ * Read one DataTable's row struct Type.
+ *
+ * The row cards render each cell by the row struct's field Type (checkbox for
+ * bool, enum name instead of the raw number, nested rows for structs), so the
+ * tool result carries the canonical `struct(...)` Type next to the row itself.
+ * A failure here is not a row failure: the card falls back to plain cells.
+ */
+async function dataTableRowStructType(
+  deps: ToolDeps,
+  signal: AbortSignal | undefined,
+  dataTable: string,
+): Promise<string> {
+  try {
+    const info = await invokeEditorAutomation(deps, signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'GetDataTableInfo', { DataTable: dataTable })
+    return structString(info.payload, 'RowStructType')
+  } catch {
+    return ''
+  }
+}
+
 /** Trim a long rendered block to a character budget on a line boundary. */
 function clip(text: string, maxChars: number): { text: string; truncated: boolean } {
   if (text.length <= maxChars) return { text, truncated: false }
@@ -291,6 +320,11 @@ async function audited<T>(
   const trail: AuditTrail = {}
   const rcCalls: RcCallSnapshot[] = []
   try {
+    // Prerequisite first: a missing editor or plugin must fail every write path
+    // before the body starts doing local work (screenshots, file reads) that
+    // would otherwise look like a tool bug. `unreal_ping` is exempt: it is the
+    // liveness probe itself, and must answer with its own transport error.
+    if (deps.ensureEditor !== undefined && meta.tool !== 'unreal_ping') await deps.ensureEditor()
     const outcome = await withRcCapture(rcCalls, () => run(trail))
     const details = await enrich(deps, exec, rcCalls, meta.tool)
     await record(deps, exec, meta, {
@@ -3548,12 +3582,14 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         const found = structBool(result.payload, 'bFound')
         const rowJson = structString(result.payload, 'OutRowJson')
         const parsed = found && rowJson !== '' ? parseNestedJson(rowJson, 'OutRowJson') : undefined
+        const rowStructType = found ? await dataTableRowStructType(deps, exec.signal, dataTable) : ''
         return {
           value: {
             dataTable: dataTable,
             rowName: rowName,
             found: found,
             rowJson: rowJson,
+            ...(rowStructType === '' ? {} : { rowStructType }),
             ...(parsed === undefined ? {} : { row: parsed.value }),
             functionName: 'GetDataTableRow',
           },
@@ -3582,8 +3618,15 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
       const rowJson = requiredString(args.rowJson, 'rowJson')
       return await audited(deps, exec, { tool: 'unreal_set_datatable_row', params: { dataTable: dataTable, rowName: rowName, rowJson: rowJson } }, async () => {
         const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'SetDataTableRow', { DataTable: dataTable, RowName: rowName, RowJson: rowJson })
+        const rowStructType = await dataTableRowStructType(deps, exec.signal, dataTable)
         return {
-          value: { dataTable: dataTable, rowName: rowName, changed: payloadBool(result.payload), functionName: 'SetDataTableRow' },
+          value: {
+            dataTable: dataTable,
+            rowName: rowName,
+            changed: payloadBool(result.payload),
+            ...(rowStructType === '' ? {} : { rowStructType }),
+            functionName: 'SetDataTableRow',
+          },
           resultSummary: `row ${rowName} replaced`,
         }
       })
@@ -3609,8 +3652,15 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
       const rowJson = requiredString(args.rowJson, 'rowJson')
       return await audited(deps, exec, { tool: 'unreal_add_datatable_row', params: { dataTable: dataTable, rowName: rowName, rowJson: rowJson } }, async () => {
         const result = await invokeEditorAutomation(deps, exec.signal, EDITOR_AUTOMATION_LIBRARIES.dataTable, 'AddDataTableRow', { DataTable: dataTable, RowName: rowName, RowJson: rowJson })
+        const rowStructType = await dataTableRowStructType(deps, exec.signal, dataTable)
         return {
-          value: { dataTable: dataTable, rowName: rowName, added: payloadBool(result.payload), functionName: 'AddDataTableRow' },
+          value: {
+            dataTable: dataTable,
+            rowName: rowName,
+            added: payloadBool(result.payload),
+            ...(rowStructType === '' ? {} : { rowStructType }),
+            functionName: 'AddDataTableRow',
+          },
           resultSummary: `row ${rowName} added`,
         }
       })

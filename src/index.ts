@@ -16,9 +16,12 @@ import { Config, resolveConfig } from './config.ts'
 import { EditorInfoCache } from './editor-info-cache.ts'
 import { EditorAutomationClient } from './kit/client.ts'
 import { ReflectionService } from './kit/reflection.ts'
+import { EditorAutomationRequirement } from './requirements.ts'
+import { lastSegment, isAbsolutePath, trimTrailingSeparators } from './paths.ts'
 import { registerHistoryChannel } from './rpc.ts'
 import { SchemaCache } from './schema-cache.ts'
 import { UnrealStore } from './store.ts'
+import { ToolchainProbe, fetchLatestAutomationCommit, fetchLatestInsightCommit } from './toolchain.ts'
 import { registerTools } from './tools.ts'
 import { TranslationCache } from './translations.ts'
 import { registerWriteApproval } from './write-gate.ts'
@@ -79,18 +82,106 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // explicit path (a config change/remount) gets a fresh cache because the
   // plugin is reconstructed.
 
+  const editorInfo = new EditorInfoCache({ source: reflection })
+  /**
+   * One engine-reported path as a real absolute path.
+   *
+   * An installed engine reports `../../…/Projects/X`; `ConvertRelativePathToFull`
+   * resolves it against the editor's launch directory. A path that is already
+   * absolute (source engine builds) is returned unchanged.
+   */
+  const absolutePath = async (raw: string, signal?: AbortSignal): Promise<string> => {
+    const trimmed = trimTrailingSeparators(raw)
+    if (isAbsolutePath(trimmed)) return trimmed
+    try {
+      const converted = await client.callOn(
+        '/Script/Engine.Default__BlueprintPathsLibrary',
+        'ConvertRelativePathToFull',
+        { InPath: raw },
+        signal,
+      )
+      if (typeof converted === 'string' && converted !== '' && isAbsolutePath(converted)) {
+        return trimTrailingSeparators(converted)
+      }
+    } catch {
+      // Keep the raw text rather than losing the identity entirely.
+    }
+    return trimmed
+  }
+
+  // `GetEditorInfo` belongs to EditorAutomation, so it cannot answer while that
+  // plugin is missing — the very state the install button exists for. Plain
+  // Remote Control engine functions still can: `BlueprintPathsLibrary.ProjectDir`
+  // and `KismetSystemLibrary.GetEngineVersion` need only the RC plugin, so the
+  // banner can name the project path before anything is installed.
+  const probeProjectInfo = async (signal?: AbortSignal) => {
+    try {
+      const reported = await client.callOn('/Script/Engine.Default__BlueprintPathsLibrary', 'ProjectDir', {}, signal)
+      if (typeof reported !== 'string' || reported.trim() === '') return undefined
+      const projectDir = await absolutePath(reported, signal)
+      const projectName = lastSegment(projectDir)
+      if (projectName === undefined || projectName === '') return undefined
+      let engineVersion: string | undefined
+      try {
+        const version = await client.callOn('/Script/Engine.Default__KismetSystemLibrary', 'GetEngineVersion', {}, signal)
+        if (typeof version === 'string' && version !== '') engineVersion = version
+      } catch {
+        // Display-only: a missing engine version never stops detection.
+      }
+      return { projectDir, projectName, ...(engineVersion === undefined ? {} : { engineVersion }) }
+    } catch {
+      return undefined
+    }
+  }
+  // The banner's read-only install/update detection rides the same editor
+  // identity: one GetEditorInfo round trip per TTL serves both the header and
+  // the toolchain probe.
+  const toolchain = new ToolchainProbe({
+    getEditorInfo: signal => editorInfo.resolve(signal),
+    probeProjectInfo,
+    latestCommit: signal => fetchLatestAutomationCommit(signal),
+    latestInsightCommit: signal => fetchLatestInsightCommit(signal),
+    // InsightCLI lives in the engine tree for engine-level installs; the
+    // engine's own BlueprintPathsLibrary answers where that is (plain RC).
+    engineDir: async signal => {
+      try {
+        const dir = await client.callOn('/Script/Engine.Default__BlueprintPathsLibrary', 'EngineDir', {}, signal)
+        if (typeof dir !== 'string' || dir.trim() === '') return undefined
+        return await absolutePath(dir, signal)
+      } catch {
+        return undefined
+      }
+    },
+  })
+
+  /** One table's row struct Type, for cards that predate the row tools carrying it. */
+  const datatableRowStruct = async (dataTable: string, signal?: AbortSignal): Promise<string | undefined> => {
+    try {
+      const info = await client.invoke('/Script/EditorAutomation.Default__EditorAutomationDataTableLibrary', 'GetDataTableInfo', { DataTable: dataTable }, signal)
+      const payload = info.payload
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined
+      const value = (payload as Record<string, unknown>)['RowStructType']
+      return typeof value === 'string' && value !== '' ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   registerHistoryChannel(ctx, {
     store,
     config: resolved,
     now: () => Date.now(),
     reflection,
+    datatableRowStruct,
     localizeTexts: (keys, culture, signal) => translations.texts(keys, culture, signal),
     // The panel polls every 4 s; identity is cached for ~10 s so the poll is
     // not an RC round trip, while a restarted editor's new PID still appears
     // within two polls.
-    editor: new EditorInfoCache({ source: reflection }),
+    editor: editorInfo,
+    toolchain,
   })
 
+  const requirement = new EditorAutomationRequirement(client)
   registerTools(ctx, {
     client,
     reflection,
@@ -98,6 +189,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     config: resolved,
     now: () => Date.now(),
     warn: line => { ctx.logger.warn(line) },
+    ensureEditor: () => requirement.ensure(),
   })
 
   // The gate is a tools/pre-execute listener, not a tool body callback: DSH's

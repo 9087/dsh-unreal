@@ -758,3 +758,146 @@ export async function fetchSnapshot(
   }
   return { ok: true, snapshot }
 }
+
+/** One repository entry in the toolchain report. Mirrors `src/toolchain.ts`. */
+export interface ToolchainComponentView {
+  /** Stable identity the panel localizes. */
+  readonly id: 'editor-automation' | 'insight-cli'
+  /** UE plugin or external program. */
+  readonly kind: 'ue-plugin' | 'external-program'
+  /** What the item's status line says. */
+  readonly state: 'disconnected' | 'not-installed' | 'unknown' | 'current' | 'update-available' | 'local-changes'
+  /** Tracked repository. */
+  readonly repoUrl: string
+  /** Tracked branch. */
+  readonly ref: string
+  /** Where the component is installed, when known. */
+  readonly installPath?: string | undefined
+  /** Whether that install belongs to the project or to the engine. */
+  readonly location?: 'project' | 'engine' | undefined
+  /** Whether this copy is the panel's to install/update/uninstall. */
+  readonly managed?: boolean | undefined
+  /** How the plugin installation is laid out, when known. */
+  readonly mode?: 'git' | 'junction' | 'copy' | 'missing' | undefined
+  /** Local commit, when the checkout is readable. */
+  readonly localCommit?: string | undefined
+  /** Local branch, when known. */
+  readonly localBranch?: string | undefined
+  /** Newest commit of the tracked branch. */
+  readonly remoteCommit?: string | undefined
+  /** Modified/untracked files in the checkout. */
+  readonly dirtyFiles: number
+  /** The prompt the item's action sends, when it has one. */
+  readonly prompt?: string | undefined
+  /** The prompt the item's uninstall action sends, when that is meaningful. */
+  readonly uninstallPrompt?: string | undefined
+}
+
+/** The connected project's toolchain report. */
+export interface ToolchainReportView {
+  /** Whether an editor/Remote Control answered. */
+  readonly connected: boolean
+  /** Absolute project directory. */
+  readonly projectDir?: string | undefined
+  /** Project name. */
+  readonly projectName?: string | undefined
+  /** Engine version. */
+  readonly engineVersion?: string | undefined
+  /** Host time the report was computed. */
+  readonly checkedAt: number
+  /** One item per tracked repository. */
+  readonly components: readonly ToolchainComponentView[]
+}
+
+/** The two branches of one `toolchain` read. */
+export type ToolchainOutcome =
+  | { readonly ok: true; readonly report: ToolchainReportView }
+  | { readonly ok: false; readonly code: string; readonly message: string }
+
+/** Narrow one component; `undefined` when the shape is unusable. */
+function narrowComponent(source: unknown): ToolchainComponentView | undefined {
+  const ids = ['editor-automation', 'insight-cli'] as const
+  const kinds = ['ue-plugin', 'external-program'] as const
+  const states = ['disconnected', 'not-installed', 'unknown', 'current', 'update-available', 'local-changes'] as const
+  const modes = ['git', 'junction', 'copy', 'missing'] as const
+  const id = text(source, 'id')
+  const kind = text(source, 'kind')
+  const state = text(source, 'state')
+  const repoUrl = text(source, 'repoUrl')
+  const ref = text(source, 'ref')
+  if (id === undefined || !(ids as readonly string[]).includes(id)) return undefined
+  if (kind === undefined || !(kinds as readonly string[]).includes(kind)) return undefined
+  if (state === undefined || !(states as readonly string[]).includes(state)) return undefined
+  if (repoUrl === undefined || ref === undefined) return undefined
+  const mode = text(source, 'mode')
+  return {
+    id: id as ToolchainComponentView['id'],
+    kind: kind as ToolchainComponentView['kind'],
+    state: state as ToolchainComponentView['state'],
+    repoUrl,
+    ref,
+    dirtyFiles: num(source, 'dirtyFiles') ?? 0,
+    ...(text(source, 'installPath') === undefined ? {} : { installPath: text(source, 'installPath') }),
+    ...(mode === undefined || !(modes as readonly string[]).includes(mode) ? {} : { mode: mode as NonNullable<ToolchainComponentView['mode']> }),
+    ...(text(source, 'localCommit') === undefined ? {} : { localCommit: text(source, 'localCommit') }),
+    ...(text(source, 'localBranch') === undefined ? {} : { localBranch: text(source, 'localBranch') }),
+    ...(text(source, 'remoteCommit') === undefined ? {} : { remoteCommit: text(source, 'remoteCommit') }),
+    ...(text(source, 'uninstallPrompt') === undefined ? {} : { uninstallPrompt: text(source, 'uninstallPrompt') }),
+    ...(text(source, 'location') === 'project' || text(source, 'location') === 'engine'
+      ? { location: text(source, 'location') as 'project' | 'engine' }
+      : {}),
+    ...(bool(source, 'managed') === undefined ? {} : { managed: bool(source, 'managed') }),
+    ...(text(source, 'prompt') === undefined ? {} : { prompt: text(source, 'prompt') }),
+  }
+}
+
+/** Narrow the untrusted `toolchain` reply; `undefined` when the shape is unusable. */
+export function narrowToolchainReport(source: unknown): ToolchainReportView | undefined {
+  const connected = bool(source, 'connected')
+  const checkedAt = num(source, 'checkedAt')
+  const rawComponents = field(source, 'components')
+  if (connected === undefined || checkedAt === undefined || !Array.isArray(rawComponents)) return undefined
+  const components: ToolchainComponentView[] = []
+  for (const raw of rawComponents) {
+    const component = narrowComponent(raw)
+    if (component !== undefined) components.push(component)
+  }
+  if (components.length === 0) return undefined
+  return {
+    connected,
+    checkedAt,
+    components,
+    ...(text(source, 'projectDir') === undefined ? {} : { projectDir: text(source, 'projectDir') }),
+    ...(text(source, 'projectName') === undefined ? {} : { projectName: text(source, 'projectName') }),
+    ...(text(source, 'engineVersion') === undefined ? {} : { engineVersion: text(source, 'engineVersion') }),
+  }
+}
+
+/** Read the connected project's toolchain report. */
+export async function fetchToolchain(caller: RpcCaller, signal: AbortSignal): Promise<ToolchainOutcome> {
+  const reply = await call(caller, 'toolchain', {}, signal)
+  if (!reply.ok) return { ok: false, code: reply.code, message: reply.message }
+  const report = narrowToolchainReport(reply.value)
+  if (report === undefined) {
+    return { ok: false, code: 'malformed', message: 'The host returned a toolchain report the panel cannot read: the host and client plugin builds differ. Restart the host and hard-refresh this page.' }
+  }
+  return { ok: true, report }
+}
+
+/**
+ * Resolve one DataTable's row struct Type through the host.
+ *
+ * @param caller - the host rpc caller.
+ * @param dataTable - the table's object path or package name.
+ * @param signal - caller cancellation.
+ * @returns the canonical `struct(...)` Type, or `undefined`.
+ */
+export async function fetchDataTableRowStruct(
+  caller: RpcCaller,
+  dataTable: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const reply = await call(caller, 'datatableRowStruct', { dataTable }, signal)
+  if (!reply.ok) return undefined
+  return text(reply.value, 'rowStructType')
+}

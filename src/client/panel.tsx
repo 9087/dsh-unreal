@@ -27,6 +27,8 @@ import type { MsgKey, Translator } from './locales.ts'
 import { buildTimeline, errorLabel, editorIdentityLabel, formatClock, toolLabel } from './format.ts'
 import type { Lookup } from './format.ts'
 import { RawDataDisclosure } from './raw-data.tsx'
+import { ToolchainControl } from './toolchain-view.tsx'
+import type { ToolchainInputActions } from './toolchain-view.tsx'
 import { MAX_ROW_LIMIT, clearHistory, fetchSnapshot, localizeTexts } from './wire.ts'
 import type { OperationView, RpcCaller, SnapshotView } from './wire.ts'
 
@@ -851,7 +853,7 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
   return (
     <LocalizedNamesProvider localize={localizeNames}>
       <div className={css.panel} data-unreal-panel data-unreal-session={sessionId ?? ''}>
-      <div className={css.header}>
+            <div className={css.header}>
         {snapshot !== undefined && (
           <div className={css.editorRow} data-unreal-editor-row>
             <span className={css.factLabel}>{tr('label.editor')}</span>
@@ -862,18 +864,25 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
             >
               {snapshot.baseUrl === '' ? tr('value.empty') : snapshot.baseUrl}
             </span>
-            {editorIdentity !== undefined && (
-              <span
-                className={css.editorIdentity}
-                title={editorIdentity}
-                data-unreal-editor-identity
-              >
-                {editorIdentity}
-              </span>
-            )}
+            <span className={css.editorActions}>
+              {editorIdentity !== undefined && (
+                <span
+                  className={css.editorIdentity}
+                  title={editorIdentity}
+                  data-unreal-editor-identity
+                >
+                  {editorIdentity}
+                </span>
+              )}
+              <ToolchainControl
+                caller={caller}
+                t={props.t}
+                inputActions={props.inputActions as ToolchainInputActions | undefined}
+              />
+            </span>
           </div>
         )}
-      </div>
+</div>
 
       <div className={css.toolbar}>
         <input
