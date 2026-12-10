@@ -46,6 +46,8 @@ import type {
   KitBatchCallResult,
   KitCallFunctionResult,
 } from './kit/types.ts'
+import { INSIGHT_GROUPS, validateInsightArgs } from './insight.ts'
+import type { InsightCli } from './insight.ts'
 import { newScreenshotPath, pngSize } from './screenshots.ts'
 import { boundSnapshot } from './store.ts'
 import type { UnrealStore } from './store.ts'
@@ -73,6 +75,8 @@ export interface ToolDeps {
   readonly now: () => number
   /** Host warning sink, for adapter mistakes that must be fixed in code (optional in tests). */
   readonly warn?: ((line: string) => void) | undefined
+  /** Runner for the standalone InsightCli Program (optional in tests). */
+  readonly insight?: InsightCli | undefined
   /**
    * Resolve when the editor-side dependency every tool needs is present.
    *
@@ -172,6 +176,10 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_set_datatable_row',
   'unreal_add_datatable_row',
   'unreal_remove_datatable_row',
+  'unreal_insight_status',
+  'unreal_insight_info',
+  'unreal_insight_frames',
+  'unreal_insight_query',
   'unreal_create_datatable',
   'unreal_delete_datatable',
   'unreal_create_widget_blueprint',
@@ -3768,6 +3776,165 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
           value: { dataTable: dataTable, deleted: payloadBool(result.payload), functionName: 'DeleteDataTable' },
           resultSummary: 'DataTable deleted',
         }
+      })
+    },
+  }))
+
+  // ----- InsightCli (standalone .utrace analysis Program) -----
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_insight_status',
+    description:
+      'Locate the InsightCli console Program used by the insight tools: <Project>/Binaries/Win64/InsightCli.exe first, then <Engine>/Binaries/Win64/InsightCli.exe. Pass executable to point at a build that is not installed in either place.',
+    parameters: {
+      executable: { type: 'string', description: 'Absolute executable path to use instead of the project/engine lookup.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: `${String(value.path)} (${String(value.source)})` }],
+    },
+    async execute(args, exec) {
+      const executable = typeof args.executable === 'string' ? args.executable : undefined
+      return await audited(deps, exec, { tool: 'unreal_insight_status', params: { executable: executable ?? '' } }, async () => {
+        if (deps.insight === undefined) {
+          throw new KitError('unreal/insight-unavailable', 'InsightCli support is not composed into this host.')
+        }
+        const located = await deps.insight.locate(executable)
+        if (located === undefined) {
+          throw new KitError('unreal/insight-not-installed', 'InsightCli.exe was not found in the project or engine Binaries.', {
+            hint: 'Build the InsightCli Program target and place InsightCli.exe in <Project>/Binaries/Win64, or pass its absolute path as executable.',
+          })
+        }
+        return { value: { path: located.path, source: located.source }, resultSummary: 'InsightCli located' }
+      })
+    },
+  }))
+
+  /** Run one InsightCli command and turn its outcome into a tool result or a classified failure. */
+  async function runInsight(
+    deps: ToolDeps,
+    signal: AbortSignal | undefined,
+    trace: string,
+    commandArgs: readonly string[],
+    executable: string | undefined,
+  ): Promise<Record<string, JsonValue>> {
+    if (deps.insight === undefined) {
+      throw new KitError('unreal/insight-unavailable', 'InsightCli support is not composed into this host.')
+    }
+    const located = await deps.insight.locate(executable)
+    if (located === undefined) {
+      throw new KitError('unreal/insight-not-installed', 'InsightCli.exe was not found in the project or engine Binaries.', {
+        hint: 'Build the InsightCli Program target and place InsightCli.exe in <Project>/Binaries/Win64, or pass its absolute path as executable.',
+      })
+    }
+    const outcome = await deps.insight.run(located.path, trace, commandArgs, signal)
+    const value: Record<string, unknown> = {
+      executable: located.path,
+      source: located.source,
+      trace,
+      args: commandArgs,
+      ok: outcome.ok,
+      exitCode: outcome.exitCode,
+      ...(outcome.json === undefined ? {} : { json: outcome.json }),
+      ...(outcome.parseError === undefined ? {} : { parseError: outcome.parseError }),
+      ...(outcome.ok ? {} : { stdout: outcome.stdout, stderr: outcome.stderr }),
+    }
+    if (!outcome.ok) {
+      const detail = (outcome.stderr.trim() !== '' ? outcome.stderr : outcome.stdout).trim().slice(0, 600)
+      throw new KitError('unreal/insight-failed', `InsightCli exited with code ${String(outcome.exitCode)}${detail === '' ? '.' : `: ${detail}`}`, {
+        hint: 'Check the trace path and the command arguments; run unreal_insight_query with ["--help"] to list the CLI surface.',
+        detail: JSON.stringify(value).slice(0, 2000),
+      })
+    }
+    return toJson(value) as Record<string, JsonValue>
+  }
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_insight_info',
+    description:
+      'Read InsightCli trace/session metadata: action "summary" (session, trace and frame counts) or "channels" (enabled/known trace channels). Returns the CLI JSON.',
+    parameters: {
+      trace: { type: 'string', required: true, description: 'Absolute .utrace/.trace path.' },
+      action: { type: 'string', description: '"summary" (default) or "channels".' },
+      executable: { type: 'string', description: 'Absolute executable path override.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value.json ?? value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const trace = requiredString(args.trace, 'trace')
+      const action = typeof args.action === 'string' && args.action !== '' ? args.action : 'summary'
+      if (action !== 'summary' && action !== 'channels') throw new KitError('unreal/invalid-argument', `"${action}" is not an info action. Use "summary" or "channels".`)
+      const executable = typeof args.executable === 'string' ? args.executable : undefined
+      return await audited(deps, exec, { tool: 'unreal_insight_info', params: { trace, action } }, async () => {
+        const value = await runInsight(deps, exec.signal, trace, ['info', action], executable)
+        return { value, resultSummary: `info ${action}` }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_insight_frames',
+    description:
+      'InsightCli frame analysis: action "summary", "slowest" (ranked frames) or "detail" (one frame with an optional thread breakdown). Returns the CLI JSON.',
+    parameters: {
+      trace: { type: 'string', required: true, description: 'Absolute .utrace/.trace path.' },
+      action: { type: 'string', description: '"summary" (default), "slowest" or "detail".' },
+      limit: { type: 'integer', description: 'Row limit for slowest/frame-detail queries.' },
+      frameIndex: { type: 'integer', description: 'Frame index for detail.' },
+      frameRange: { type: 'string', description: 'Frame range such as "120:140".' },
+      breakdown: { type: 'string', description: 'Detail breakdown, e.g. "thread".' },
+      executable: { type: 'string', description: 'Absolute executable path override.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value.json ?? value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const trace = requiredString(args.trace, 'trace')
+      const action = typeof args.action === 'string' && args.action !== '' ? args.action : 'summary'
+      if (action !== 'summary' && action !== 'slowest' && action !== 'detail') {
+        throw new KitError('unreal/invalid-argument', `"${action}" is not a frames action. Use "summary", "slowest" or "detail".`)
+      }
+      const commandArgs = ['frames', action]
+      if (typeof args.limit === 'number') commandArgs.push('--limit', String(Math.max(1, Math.floor(args.limit))))
+      if (typeof args.frameIndex === 'number') commandArgs.push('--frame-index', String(Math.max(0, Math.floor(args.frameIndex))))
+      if (typeof args.frameRange === 'string' && args.frameRange !== '') commandArgs.push('--frame-range', args.frameRange)
+      if (typeof args.breakdown === 'string' && args.breakdown !== '') commandArgs.push('--breakdown', args.breakdown)
+      const invalid = validateInsightArgs(commandArgs)
+      if (invalid !== undefined) throw new KitError('unreal/invalid-argument', invalid)
+      const executable = typeof args.executable === 'string' ? args.executable : undefined
+      return await audited(deps, exec, { tool: 'unreal_insight_frames', params: { trace, action } }, async () => {
+        const value = await runInsight(deps, exec.signal, trace, commandArgs, executable)
+        return { value, resultSummary: `frames ${action}` }
+      })
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'unreal_insight_query',
+    description:
+      'Run one arbitrary documented InsightCli command against a trace. args is the argument list after the trace path, e.g. ["cpu","top","--thread","GameThread","--limit","10"]. Groups: ' + INSIGHT_GROUPS.join(', ') + '. Use ["--help"] to print the CLI surface.',
+    parameters: {
+      trace: { type: 'string', required: true, description: 'Absolute .utrace/.trace path.' },
+      args: { type: 'json', required: true, description: 'Argument list after the trace path.' },
+      executable: { type: 'string', description: 'Absolute executable path override.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value.json ?? value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const trace = requiredString(args.trace, 'trace')
+      if (!Array.isArray(args.args)) throw new KitError('unreal/invalid-argument', 'args must be an array of argument strings.')
+      const commandArgs = args.args.map(argument => String(argument))
+      const invalid = validateInsightArgs(commandArgs)
+      if (invalid !== undefined) throw new KitError('unreal/invalid-argument', invalid)
+      const executable = typeof args.executable === 'string' ? args.executable : undefined
+      return await audited(deps, exec, { tool: 'unreal_insight_query', params: { trace, args: commandArgs } }, async () => {
+        const value = await runInsight(deps, exec.signal, trace, commandArgs, executable)
+        return { value, resultSummary: commandArgs.join(' ') }
       })
     },
   }))

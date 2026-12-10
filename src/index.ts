@@ -16,6 +16,7 @@ import { Config, resolveConfig } from './config.ts'
 import { EditorInfoCache } from './editor-info-cache.ts'
 import { EditorAutomationClient } from './kit/client.ts'
 import { ReflectionService } from './kit/reflection.ts'
+import { InsightCli } from './insight.ts'
 import { EditorAutomationRequirement } from './requirements.ts'
 import { lastSegment, isAbsolutePath, trimTrailingSeparators } from './paths.ts'
 import { registerHistoryChannel } from './rpc.ts'
@@ -133,6 +134,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return undefined
     }
   }
+  /** The connected engine's root directory, through plain Remote Control. */
+  const resolveEngineDir = async (signal?: AbortSignal): Promise<string | undefined> => {
+    try {
+      const dir = await client.callOn('/Script/Engine.Default__BlueprintPathsLibrary', 'EngineDir', {}, signal)
+      if (typeof dir !== 'string' || dir.trim() === '') return undefined
+      return await absolutePath(dir, signal)
+    } catch {
+      return undefined
+    }
+  }
+  /** The connected project's directory: editor identity first, plain RC second. */
+  const resolveProjectDir = async (signal?: AbortSignal): Promise<string | undefined> => {
+    const identity = await editorInfo.resolve(signal)
+    if (identity?.projectDir !== undefined && identity.projectDir !== '') return identity.projectDir
+    return (await probeProjectInfo(signal))?.projectDir
+  }
+
   // The banner's read-only install/update detection rides the same editor
   // identity: one GetEditorInfo round trip per TTL serves both the header and
   // the toolchain probe.
@@ -141,17 +159,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     probeProjectInfo,
     latestCommit: signal => fetchLatestAutomationCommit(signal),
     latestInsightCommit: signal => fetchLatestInsightCommit(signal),
-    // InsightCLI lives in the engine tree for engine-level installs; the
-    // engine's own BlueprintPathsLibrary answers where that is (plain RC).
-    engineDir: async signal => {
-      try {
-        const dir = await client.callOn('/Script/Engine.Default__BlueprintPathsLibrary', 'EngineDir', {}, signal)
-        if (typeof dir !== 'string' || dir.trim() === '') return undefined
-        return await absolutePath(dir, signal)
-      } catch {
-        return undefined
-      }
-    },
+    engineDir: resolveEngineDir,
+  })
+  // InsightCli is a standalone console Program: the tools run its executable
+  // and return the JSON it prints.
+  const insight = new InsightCli({
+    projectDir: () => resolveProjectDir(),
+    engineDir: () => resolveEngineDir(),
   })
 
   /** One table's row struct Type, for cards that predate the row tools carrying it. */
@@ -190,6 +204,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     now: () => Date.now(),
     warn: line => { ctx.logger.warn(line) },
     ensureEditor: () => requirement.ensure(),
+    insight,
   })
 
   // The gate is a tools/pre-execute listener, not a tool body callback: DSH's

@@ -305,6 +305,21 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const rowName = paramText(operation, 'rowName') ?? ''
       return rowName === '' ? tr('tool.remove_datatable_row') : fill(tr('card.datatableRemoveRow'), { name: rowName })
     }
+    case 'unreal_insight_status':
+      return tr('card.insightStatus')
+    case 'unreal_insight_info':
+    case 'unreal_insight_frames':
+    case 'unreal_insight_query': {
+      const params = operation.params !== null && typeof operation.params === 'object' && !Array.isArray(operation.params)
+        ? operation.params as Record<string, unknown>
+        : undefined
+      const rawArgs = params?.['args']
+      const args = Array.isArray(rawArgs) ? rawArgs.map(String) : undefined
+      const group = operation.tool === 'unreal_insight_info' ? 'info' : operation.tool === 'unreal_insight_frames' ? 'frames' : ''
+      const action = typeof params?.['action'] === 'string' && params['action'] !== '' ? params['action'] : ''
+      const command = args !== undefined ? args.join(' ') : (action === '' ? group : `${group} ${action}`).trim()
+      return command === '' ? tr('card.insightStatus') : fill(tr('card.insightCommand'), { name: command })
+    }
     case 'unreal_create_datatable': {
       const assetPath = paramText(operation, 'assetPath') ?? ''
       return assetPath === '' ? tr('tool.create_datatable') : fill(tr('card.createDatatable'), { name: assetPath })

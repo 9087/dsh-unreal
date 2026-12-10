@@ -436,3 +436,27 @@ describe('managed scope', () => {
     assert.ok(editor.uninstallPrompt !== undefined)
   })
 })
+
+describe('git-free checkout reading', () => {
+  it('reads HEAD and the branch ref when the git executable is unavailable', async () => {
+    const files = new Map<string, string>([
+      [join(INSTALL_PATH, '.git', 'HEAD'), 'ref: refs/heads/main\n'],
+      [join(INSTALL_PATH, '.git', 'refs', 'heads', 'main'), `${LOCAL_COMMIT}\n`],
+    ])
+    const probe = new ToolchainProbe({
+      getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
+      isDirectory: async target => target === INSTALL_PATH || target === join(INSTALL_PATH, '.git'),
+      linkTarget: async () => undefined,
+      git: async () => {
+        throw new Error('git is not installed on the host PATH')
+      },
+      readFile: async target => files.get(target),
+      latestCommit: async () => LOCAL_COMMIT,
+      latestInsightCommit: async () => undefined,
+    })
+    const status = await probe.status()
+    assert.equal(status.localCommit, LOCAL_COMMIT)
+    assert.equal(status.localBranch, 'main')
+    assert.equal(status.state, 'current')
+  })
+})

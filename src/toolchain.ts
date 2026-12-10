@@ -15,11 +15,12 @@
  */
 
 import { execFile } from 'node:child_process'
-import { lstat, readlink } from 'node:fs/promises'
+import { lstat, readFile, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { EditorInfoView } from './kit/reflection.ts'
+import { isAbsolutePath } from './paths.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -195,6 +196,8 @@ export interface ToolchainProbeDeps {
   readonly engineDir?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
   /** Whether one built file exists (a Program executable). */
   readonly fileExists?: ((path: string) => Promise<boolean>) | undefined
+  /** Read one text file (used to read a checkout's HEAD without running git). */
+  readonly readFile?: ((path: string) => Promise<string | undefined>) | undefined
   /** Run one git command in a directory and resolve its stdout. */
   readonly git?: ((args: readonly string[], cwd: string, signal?: AbortSignal) => Promise<string>) | undefined
   /** Newest commit of the tracked ref, or `undefined` when the check failed. */
@@ -390,6 +393,13 @@ export class ToolchainProbe {
           dirtyFiles = 0
         }
       }
+      if (localCommit === undefined && checkout) {
+        const head = await this.readHeadWithoutGit(sourcePath).catch(() => undefined)
+        if (head?.commit !== undefined) {
+          localCommit = head.commit
+          localBranch = head.branch ?? localBranch
+        }
+      }
       const installPath = hasSource ? sourcePath : binaryPath
       const state: ToolchainState = !checkout || localCommit === undefined || remoteCommit === undefined
         ? 'unknown'
@@ -422,6 +432,60 @@ export class ToolchainProbe {
       dirtyFiles: 0,
       ...(remoteCommit === undefined ? {} : { remoteCommit }),
     }
+  }
+
+  /** Read one file as text, or `undefined`. */
+  private async readTextFile(path: string): Promise<string | undefined> {
+    if (this.deps.readFile !== undefined) return await this.deps.readFile(path).catch(() => undefined)
+    try {
+      return await readFile(path, 'utf8')
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Read a checkout's HEAD without running git.
+   *
+   * The host may not have `git` on its PATH (for instance when the harness was
+   * launched from a GUI), so a project checkout would otherwise show no commit
+   * at all. HEAD plus the ref file (or packed-refs) answer the same question.
+   */
+  private async readHeadWithoutGit(installPath: string): Promise<{ commit?: string; branch?: string } | undefined> {
+    let gitDir = join(installPath, '.git')
+    const dotGit = await this.readTextFile(gitDir)
+    if (dotGit !== undefined) {
+      const match = /^gitdir:\s*(.+)$/mu.exec(dotGit.trim())
+      if (match?.[1] !== undefined) {
+        gitDir = isAbsolutePath(match[1].trim()) ? match[1].trim() : join(installPath, match[1].trim())
+      }
+    }
+    const head = await this.readTextFile(join(gitDir, 'HEAD'))
+    if (head === undefined) return undefined
+    const trimmed = head.trim()
+    const refMatch = /^ref:\s*(.+)$/u.exec(trimmed)
+    if (refMatch?.[1] === undefined) {
+      return /^[0-9a-f]{7,64}$/iu.test(trimmed) ? { commit: trimmed } : undefined
+    }
+    const ref = refMatch[1].trim()
+    const branch = ref.replace(/^refs\/heads\//u, '')
+    const direct = (await this.readTextFile(join(gitDir, ref)))?.trim()
+    if (direct !== undefined && /^[0-9a-f]{7,64}$/iu.test(direct)) return { commit: direct, branch }
+    const commonDirText = await this.readTextFile(join(gitDir, 'commondir'))
+    const commonDir = commonDirText === undefined
+      ? gitDir
+      : (isAbsolutePath(commonDirText.trim()) ? commonDirText.trim() : join(gitDir, commonDirText.trim()))
+    const packed = await this.readTextFile(join(commonDir, 'packed-refs'))
+    if (packed !== undefined) {
+      for (const line of packed.split('\n')) {
+        const match = /^([0-9a-f]{7,64})\s+(refs\/.+)$/iu.exec(line.trim())
+        if (match?.[2] === ref) {
+          const commit = match[1]
+          if (commit !== undefined) return { commit, branch }
+        }
+      }
+    }
+    return { branch }
   }
 
   /** Compute one status from the individual probes. */
@@ -507,6 +571,16 @@ export class ToolchainProbe {
         dirtyFiles = status.split('\n').filter(line => line.trim() !== '').length
       } catch {
         dirtyFiles = 0
+      }
+    }
+
+    if (localCommit === undefined && mode !== 'copy') {
+      // git is not necessarily on the host's PATH; HEAD and the ref files still
+      // say which commit this checkout is at.
+      const head = await this.readHeadWithoutGit(installPath).catch(() => undefined)
+      if (head?.commit !== undefined) {
+        localCommit = head.commit
+        localBranch = head.branch ?? localBranch
       }
     }
 
