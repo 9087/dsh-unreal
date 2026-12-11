@@ -489,3 +489,52 @@ describe('RemoteControl enable state', () => {
     assert.match(report.remoteControl.prompt, /TestProject\.uproject/u)
   })
 })
+
+describe('reverse dependencies', () => {
+  it('lists project plugins whose descriptor depends on EditorAutomation', async () => {
+    const pluginsRoot = join(PROJECT_DIR, 'Plugins')
+    const otherDir = join(pluginsRoot, 'OtherPlugin')
+    const descriptor = join(otherDir, 'OtherPlugin.uplugin')
+    const probe = new ToolchainProbe({
+      getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
+      isDirectory: async target => target === INSTALL_PATH || target === join(INSTALL_PATH, '.git'),
+      linkTarget: async () => undefined,
+      git: async args => {
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD') return LOCAL_COMMIT
+        if (args[0] === 'rev-parse') return 'main\n'
+        return ''
+      },
+      latestCommit: async () => LOCAL_COMMIT,
+      readdir: async target => {
+        if (target === pluginsRoot) return ['EditorAutomation', 'InsightCore', 'OtherPlugin']
+        if (target === otherDir) return ['OtherPlugin.uplugin', 'Source']
+        return []
+      },
+      readFile: async target => (target === descriptor
+        ? JSON.stringify({ Plugins: [{ Name: 'EditorAutomation', Enabled: true }] })
+        : undefined),
+    })
+    const report = await probe.report()
+    const editor = report.components[0]
+    assert.ok(editor !== undefined)
+    assert.deepEqual(editor.referencedBy, ['OtherPlugin'])
+    assert.ok(editor.uninstallPrompt !== undefined)
+    assert.match(editor.uninstallPrompt, /OtherPlugin/u)
+  })
+})
+
+describe('standalone dependency install', () => {
+  it('offers a sparse install prompt while nothing is installed', async () => {
+    const probe = new ToolchainProbe({
+      getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
+      isDirectory: async () => false,
+      latestCommit: async () => LOCAL_COMMIT,
+    })
+    const report = await probe.report()
+    assert.equal(report.dependency?.installed, false)
+    assert.ok(report.dependency?.prompt !== undefined)
+    assert.match(report.dependency.prompt, /--sparse/u)
+    assert.match(report.dependency.prompt, /sparse-checkout set Source/u)
+    assert.equal(report.dependency.uninstallPrompt, undefined)
+  })
+})

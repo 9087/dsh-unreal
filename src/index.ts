@@ -259,6 +259,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     now: () => Date.now(),
     warn: line => { ctx.logger.warn(line) },
     ensureEditor: () => requirement.ensure(),
+    editorIdentity: () => editorInfo.resolve(),
     insight,
   })
 

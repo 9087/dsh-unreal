@@ -108,7 +108,9 @@ export interface EditorIdentityResolver {
 export interface HistorySnapshot {
   /** The session the reply is for; `null` when the client named none. */
   readonly sessionId: string | null
-  /** Newest-first records for THAT session only. */
+  /** Whether an editor answered for the project the history is scoped to. */
+  readonly connected: boolean
+  /** Newest-first records for that session AND the connected project. */
   readonly operations: readonly OperationRecord[]
   /** Records retained for that session. */
   readonly retained: number
@@ -210,16 +212,25 @@ export function buildSnapshot(
   const limit = Math.min(numberField(payload, 'limit', deps.config.historyLimit), 500)
   const sessionId = stringField(payload, 'sessionId')
 
-  const operations = sessionId === undefined
+  const allOperations = sessionId === undefined
     ? []
     : deps.store.operationsMatching({ sessionId, limit })
+  // History belongs to the project the linked editor has open (and to no
+  // project while no editor answers): records stamped with another project, or
+  // from before records carried a project, are not shown.
+  const connected = editor !== null
+  const projectDir = editor?.projectDir
+  const operations = !connected
+    ? []
+    : allOperations.filter(operation => projectDir !== undefined && projectDir !== '' && operation.projectDir === projectDir)
 
   return {
     sessionId: sessionId ?? null,
+    connected,
     operations,
-    retained: sessionId === undefined ? 0 : deps.store.countMatching({ sessionId }),
+    retained: sessionId === undefined ? 0 : operations.length,
     totalRetained: deps.store.operationCount,
-    sessions: deps.store.sessionGroups(),
+    sessions: [],
     baseUrl: deps.config.baseUrl,
     passphraseConfigured: deps.config.passphrase !== undefined,
     editor,

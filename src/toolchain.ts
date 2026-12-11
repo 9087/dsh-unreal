@@ -15,7 +15,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { lstat, readFile, readlink } from 'node:fs/promises'
+import { lstat, readFile, readdir, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -123,6 +123,8 @@ export interface ToolchainComponentStatus {
   readonly remoteCommit?: string | undefined
   /** Modified/untracked files in the checkout. */
   readonly dirtyFiles: number
+  /** Project plugins whose descriptor declares a dependency on this plugin. */
+  readonly referencedBy?: readonly string[] | undefined
   /** The message the item's action button sends, when it has one. */
   readonly prompt?: string | undefined
   /** The message the item's uninstall action sends, when uninstalling is meaningful. */
@@ -162,6 +164,8 @@ export interface ToolchainRemoteControlStatus {
   readonly descriptor?: string | undefined
   /** The message the Enable action sends, when enabling is needed. */
   readonly prompt?: string | undefined
+  /** The message the Disable action sends, when disabling is possible. */
+  readonly disablePrompt?: string | undefined
 }
 
 /** How the plugin is installed in the project. */
@@ -215,6 +219,8 @@ export interface ToolchainStatus {
   readonly localBranch?: string | undefined
   /** Number of modified/untracked files in the checkout. */
   readonly dirtyFiles: number
+  /** Project plugins whose descriptor declares a dependency on this plugin. */
+  readonly referencedBy?: readonly string[] | undefined
   /** Newest commit of the tracked ref, when GitHub answered. */
   readonly remoteCommit?: string | undefined
   /** Tracked source repository. */
@@ -262,6 +268,8 @@ export interface ToolchainProbeDeps {
   readonly latestInsightCommit?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
   /** Directory probe. */
   readonly isDirectory?: ((path: string) => Promise<boolean>) | undefined
+  /** List one directory's entry names. */
+  readonly readdir?: ((path: string) => Promise<readonly string[]>) | undefined
   /** Link target of a junction/symlink, or `undefined` for a real directory. */
   readonly linkTarget?: ((path: string) => Promise<string | undefined>) | undefined
   /** Injected clock. */
@@ -344,6 +352,7 @@ export class ToolchainProbe {
    */
   async report(signal?: AbortSignal): Promise<ToolchainReport> {
     const editor = await this.status(signal)
+    const referencedBy = await this.findReverseDependencies(editor.projectDir)
     const editorComponent: ToolchainComponentStatus = {
       id: 'editor-automation',
       kind: 'ue-plugin',
@@ -358,6 +367,7 @@ export class ToolchainProbe {
       ...(editor.localCommit === undefined ? {} : { localCommit: editor.localCommit }),
       ...(editor.localBranch === undefined ? {} : { localBranch: editor.localBranch }),
       ...(editor.remoteCommit === undefined ? {} : { remoteCommit: editor.remoteCommit }),
+      ...(referencedBy.length === 0 ? {} : { referencedBy }),
       ...(editor.managed === false ? {} : { prompt: buildToolchainPrompt(editor) }),
     }
     const editorWithUninstall: ToolchainComponentStatus = {
@@ -375,6 +385,11 @@ export class ToolchainProbe {
       ...(probedDependency.installed && !dependencyRequired
         ? { uninstallPrompt: buildDependencyUninstallPrompt(probedDependency) }
         : {}),
+      // The dependency can be installed on its own (the plugin install prompt
+      // also installs it, so this is for repairing a half-installed project).
+      ...(probedDependency.installed || editor.projectDir === undefined
+        ? {}
+        : { prompt: buildDependencyInstallPrompt(join(editor.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)) }),
     }
     const remoteControl = await this.probeRemoteControl(editor.projectDir, editor.projectName)
     return {
@@ -386,6 +401,53 @@ export class ToolchainProbe {
       components: [editorWithUninstall],
       dependency,
       remoteControl,
+    }
+  }
+
+  /**
+   * Project plugins whose descriptor lists EditorAutomation under `Plugins`.
+   *
+   * The list feeds the uninstall prompt: removing a plugin another project
+   * plugin depends on leaves that plugin unable to load.
+   */
+  private async findReverseDependencies(projectDir: string | undefined): Promise<readonly string[]> {
+    if (projectDir === undefined || projectDir === '') return []
+    const pluginsRoot = join(projectDir, 'Plugins')
+    const entries = await this.directoryEntries(pluginsRoot).catch(() => [])
+    const names: string[] = []
+    for (const entry of entries.slice(0, 64)) {
+      if (entry === PLUGIN_DIR_NAME) continue
+      const pluginDir = join(pluginsRoot, entry)
+      const files = await this.directoryEntries(pluginDir).catch(() => [])
+      const descriptorName = files.find(file => file.toLowerCase().endsWith('.uplugin'))
+      if (descriptorName === undefined) continue
+      const raw = await this.readTextFile(join(pluginDir, descriptorName))
+      if (raw === undefined) continue
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+        const dependencies = (parsed as Record<string, unknown>)['Plugins']
+        if (!Array.isArray(dependencies)) continue
+        const depends = dependencies.some(dependency => {
+          if (dependency === null || typeof dependency !== 'object' || Array.isArray(dependency)) return false
+          const name = (dependency as Record<string, unknown>)['Name']
+          return typeof name === 'string' && name === PLUGIN_DIR_NAME
+        })
+        if (depends) names.push(entry)
+      } catch {
+        // An unreadable descriptor is not a reverse dependency.
+      }
+    }
+    return names
+  }
+
+  /** List one directory's entry names, or an empty list. */
+  private async directoryEntries(path: string): Promise<readonly string[]> {
+    if (this.deps.readdir !== undefined) return await this.deps.readdir(path)
+    try {
+      return await readdir(path)
+    } catch {
+      return []
     }
   }
 
@@ -423,7 +485,7 @@ export class ToolchainProbe {
     } catch {
       return { enabled: false, descriptor }
     }
-    if (enabled) return { enabled: true, descriptor }
+    if (enabled) return { enabled: true, descriptor, disablePrompt: buildRemoteControlDisablePrompt(descriptor) }
     return { enabled: false, descriptor, prompt: buildRemoteControlPrompt(descriptor) }
   }
 
@@ -840,6 +902,21 @@ export async function fetchLatestInsightCommit(signal?: AbortSignal): Promise<st
 }
 
 /**
+ * The message the RemoteControl Disable button sends.
+ *
+ * @param descriptor - the project descriptor that lists the plugin.
+ * @returns the prompt.
+ */
+export function buildRemoteControlDisablePrompt(descriptor: string): string {
+  return [
+    '[dsh-unreal] 请禁用 RemoteControl 插件。',
+    `- 项目描述文件：${descriptor}`,
+    '- 注意：禁用后 dsh-unreal 的所有工具都会失效，直到重新启用。',
+    '步骤：1) 备份 uproject；2) 把 "Plugins" 数组里 RemoteControl 条目的 Enabled 改成 false（或删除该条目）；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 重新打开编辑器，确认工具链面板显示 Not enabled。每步告诉我结果。',
+  ].join('\n')
+}
+
+/**
  * The message the RemoteControl Enable button sends.
  *
  * @param descriptor - the project descriptor that must list the plugin.
@@ -851,6 +928,24 @@ export function buildRemoteControlPrompt(descriptor: string): string {
     `- 项目描述文件：${descriptor}`,
     '- EditorAutomation 通过 Remote Control 暴露接口，未启用时 dsh-unreal 的工具全部不可用。',
     '步骤：1) 备份 uproject；2) 在 "Plugins" 数组里加入 {"Name": "RemoteControl", "Enabled": true}（已存在但 Enabled 为 false 时改成 true）；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
+  ].join('\n')
+}
+
+/**
+ * The message a missing dependency's Install button sends.
+ *
+ * @param installPath - where the sparse checkout goes.
+ * @returns the prompt.
+ */
+export function buildDependencyInstallPrompt(installPath: string): string {
+  return [
+    '[dsh-unreal] 请安装依赖插件 InsightCore（EditorAutomation 依赖它；单独安装可以修复半安装状态）。',
+    `- 源码仓库：${INSIGHT_REPO_URL}（ref ${INSIGHT_REF}）`,
+    `- 安装位置：${installPath}`,
+    '- 请用**稀疏检出**安装（仓库里还有 CLI 源码和 78MB 测试 trace，插件不需要）：',
+    `  git clone --depth 1 --filter=blob:none --sparse ${INSIGHT_REPO_URL} "${installPath}"`,
+    `  git -C "${installPath}" sparse-checkout set Source`,
+    '- 完成后关闭并重新打开编辑器，确认工具链面板显示 Installed。每步告诉我结果。',
   ].join('\n')
 }
 
@@ -975,10 +1070,13 @@ export function buildUninstallPrompt(component: ToolchainComponentStatus): strin
   const scope = component.location === 'engine'
     ? '（引擎级安装：会影响所有使用该引擎的项目，请删除前再确认一次）'
     : '（项目级安装：只影响当前 uproject）'
+  const dependents = component.referencedBy !== undefined && component.referencedBy.length > 0
+    ? `\n- ⚠ 以下项目插件声明依赖它，卸载后它们会加载失败：${component.referencedBy.join('、')}`
+    : ''
   return [
     '[dsh-unreal] 请卸载 EditorAutomation 插件。',
     `- 插件目录：${component.installPath ?? '未知'}${scope}`,
-    `- 安装方式：${component.mode ?? '未知'}；${dirty}`,
+    `- 安装方式：${component.mode ?? '未知'}；${dirty}${dependents}`,
     '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) junction 只删链接本身，不要删目标；git 检出先备份或提交本地修改；3) 关闭编辑器后把目录改名成备份（不要直接永久删除），必要时再清理；4) 询问用户是否同时移除依赖插件 InsightCore（<Project>/Plugins/InsightCore），默认只在用户同意时移除；5) 从 <uproject> 的 Plugins 数组里移除 EditorAutomation 条目（改之前先备份 uproject），否则构建/启动会报 Unable to find plugin；6) 重新编译项目/引擎；7) 重新打开编辑器，确认插件已缺失、工具调用会失败，并把结果告诉我。',
   ].join('\n')
 }

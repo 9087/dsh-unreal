@@ -92,6 +92,11 @@ export const operationRecordSchema = z.object({
   sessionId: z.string().optional(),
   /** Tool-call id, the correlation key back to the session log. */
   callId: z.string().optional(),
+  /**
+   * Absolute project directory the call targeted. Records without it predate
+   * project scoping and belong to no project the panel shows.
+   */
+  projectDir: z.string().optional(),
   /** Wire tool name, e.g. `unreal_get_class_info`. */
   tool: z.string(),
   /** Whether the call succeeded. */

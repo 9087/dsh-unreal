@@ -312,6 +312,10 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                         {(component.kind === 'ue-plugin' || component.dirtyFiles > 0) && (<>
                           <dt>{tr('toolchain.field.dirty')}</dt><dd>{String(component.dirtyFiles)}</dd>
                         </>)}
+                        {component.referencedBy !== undefined && component.referencedBy.length > 0 && (<>
+                          <dt>{tr('toolchain.field.referencedBy')}</dt>
+                          <dd>{component.referencedBy.join(', ')}</dd>
+                        </>)}
                       </dl>
                     </div>
                   )
@@ -337,6 +341,11 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                     status={state.report.remoteControl}
                     tr={tr}
                     onEnable={prompt => {
+                      setNotice(undefined)
+                      setOpen(false)
+                      setPending({ id: 'remote-control', title: tr('toolchain.remoteControl.title'), prompt })
+                    }}
+                    onDisable={prompt => {
                       setNotice(undefined)
                       setOpen(false)
                       setPending({ id: 'remote-control', title: tr('toolchain.remoteControl.title'), prompt })
@@ -367,9 +376,6 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
               <div className={css.toolchainModalSub}>
                 {tr('toolchain.confirm.body')} {pending.title}
               </div>
-              {pending.prompt !== '' && (
-                <pre className={css.toolchainPromptPreview}>{pending.prompt}</pre>
-              )}
             </div>
             <div className={css.toolchainModalFooter}>
               <button type="button" className={css.toolchainLink} onClick={() => { setPending(undefined) }}>
@@ -431,6 +437,16 @@ function DependencyItem({ dependency, tr, onUpdate, onUninstall }: DependencyIte
                 : tr('toolchain.dependency.installed')))            : tr('toolchain.dependency.missing')}
         </span>
         <span className={css.toolchainSpacer} />
+        {!present && dependency.prompt !== undefined && (
+          <button
+            type="button"
+            className={css.toolchainAction}
+            data-unreal-toolchain-dependency-install
+            onClick={() => { onUpdate(dependency.prompt ?? '') }}
+          >
+            {tr('toolchain.action.install')}
+          </button>
+        )}
         {dependency.uninstallPrompt !== undefined && (
           <button
             type="button"
@@ -489,10 +505,12 @@ interface RemoteControlItemProps {
   readonly tr: (key: MsgKey) => string
   /** Ask the agent to enable the plugin. */
   readonly onEnable: (prompt: string) => void
+  /** Ask the agent to disable the plugin. */
+  readonly onDisable: (prompt: string) => void
 }
 
 /** RemoteControl: an engine plugin, so it is enabled rather than installed. */
-function RemoteControlItem({ status, tr, onEnable }: RemoteControlItemProps): ReactNode {
+function RemoteControlItem({ status, tr, onEnable, onDisable }: RemoteControlItemProps): ReactNode {
   const enabled = status.enabled
   return (
     <div className={css.toolchainDialogItem} data-unreal-toolchain-remote-control={enabled ? 'enabled' : 'disabled'}>
@@ -504,6 +522,16 @@ function RemoteControlItem({ status, tr, onEnable }: RemoteControlItemProps): Re
           {enabled ? tr('toolchain.remoteControl.enabled') : tr('toolchain.remoteControl.disabled')}
         </span>
         <span className={css.toolchainSpacer} />
+        {enabled && status.disablePrompt !== undefined && (
+          <button
+            type="button"
+            className={`${css.toolchainAction} ${css.toolchainActionDanger}`}
+            data-unreal-toolchain-disable
+            onClick={() => { onDisable(status.disablePrompt ?? '') }}
+          >
+            {tr('toolchain.action.disable')}
+          </button>
+        )}
         {!enabled && status.prompt !== undefined && (
           <button
             type="button"

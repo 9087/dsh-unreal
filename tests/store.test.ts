@@ -209,15 +209,23 @@ describe('history survives a restart (reload)', () => {
 })
 
 describe('history channel snapshot', () => {
+  const PROJECT = 'C:/Projects/TestProject'
+  const EDITOR = {
+    processId: 1,
+    engineVersion: '5.8.2',
+    projectName: 'TestProject',
+    projectDir: PROJECT,
+    isEditor: true,
+  }
   let session: StorageSession
   let store: UnrealStore
 
   before(async () => {
     session = await openStorage()
     store = await session.openStore()
-    await store.recordOperation(call({ id: 'current-1', time: 10, sessionId: 'current', tool: 'unreal_ping' }))
-    await store.recordOperation(call({ id: 'current-2', time: 20, sessionId: 'current', tool: 'unreal_get_class_info', ok: false, errorCode: 'editorautomation/class-not-found', errorMessage: 'No class.' }))
-    await store.recordOperation(call({ id: 'other-1', time: 30, sessionId: 'other' }))
+    await store.recordOperation(call({ id: 'current-1', time: 10, sessionId: 'current', tool: 'unreal_ping', projectDir: PROJECT }))
+    await store.recordOperation(call({ id: 'current-2', time: 20, sessionId: 'current', tool: 'unreal_get_class_info', ok: false, errorCode: 'editorautomation/class-not-found', errorMessage: 'No class.', projectDir: PROJECT }))
+    await store.recordOperation(call({ id: 'other-1', time: 30, sessionId: 'other', projectDir: 'C:/Projects/OtherProject' }))
   })
 
   after(async () => {
@@ -227,26 +235,21 @@ describe('history channel snapshot', () => {
   })
 
   it('returns only the requested session, newest first', () => {
-    const snapshot = buildSnapshot({ store, config: config(), now: () => 42 }, { sessionId: 'current' })
+    const snapshot = buildSnapshot({ store, config: config(), now: () => 42 }, { sessionId: 'current' }, EDITOR)
     assert.equal(snapshot.sessionId, 'current')
+    assert.equal(snapshot.connected, true)
     assert.deepEqual(snapshot.operations.map(row => row.id), ['current-2', 'current-1'])
     assert.equal(snapshot.retained, 2)
     assert.equal(snapshot.totalRetained, 3)
-    assert.deepEqual(snapshot.sessions.map(group => group.sessionId), ['other', 'current'])
+    assert.deepEqual(snapshot.sessions, [])
     assert.equal(snapshot.baseUrl, 'http://127.0.0.1:30010')
-    // Identity is enrichment: with no resolver supplied the reply still renders.
-    assert.equal(snapshot.editor, null)
+    // Identity is enrichment: the reply carries the editor the channel resolved.
+    assert.deepEqual(snapshot.editor, EDITOR)
     assert.equal(snapshot.time, 42)
   })
 
   it('carries the editor identity the channel resolved', () => {
-    const editor = {
-      processId: 76644,
-      engineVersion: '5.5.0-0+UE5',
-      projectName: 'Game',
-      projectDir: 'C:\\PROJECTS\\UnrealEngine\\Game',
-      isEditor: true,
-    }
+    const editor = EDITOR
     const snapshot = buildSnapshot({ store, config: config(), now: () => 5 }, { sessionId: 'current' }, editor)
     assert.deepEqual(snapshot.editor, editor)
     assert.equal(snapshot.time, 5)
@@ -255,17 +258,17 @@ describe('history channel snapshot', () => {
   it('returns NO operations when the client names no session', () => {
     const snapshot = buildSnapshot({ store, config: config(), now: () => 42 }, {})
     assert.equal(snapshot.sessionId, null)
+    assert.equal(snapshot.connected, false)
     assert.deepEqual(snapshot.operations, [])
     assert.equal(snapshot.retained, 0)
-    // The grouping is still reported, so the panel can say the history spans sessions.
-    assert.equal(snapshot.sessions.length, 2)
+    assert.equal(snapshot.sessions.length, 0)
   })
 
   it('bounds the row count with the request limit', () => {
-    const snapshot = buildSnapshot({ store, config: config(), now: () => 1 }, { sessionId: 'current', limit: 1 })
+    const snapshot = buildSnapshot({ store, config: config(), now: () => 1 }, { sessionId: 'current', limit: 1 }, EDITOR)
     assert.equal(snapshot.operations.length, 1)
     assert.equal(snapshot.operations[0]!.id, 'current-2')
-    assert.equal(snapshot.retained, 2)
+    assert.equal(snapshot.retained, 1)
   })
 
   it('ignores an unreadable payload instead of throwing', () => {

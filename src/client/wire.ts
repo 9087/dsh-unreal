@@ -200,7 +200,9 @@ export interface EditorIdentityView {
 export interface SnapshotView {
   /** The session the reply is for; `null` when the client named none. */
   readonly sessionId: string | null
-  /** Newest-first records for that session only. */
+  /** Whether an editor answered for the project this history belongs to. */
+  readonly connected: boolean
+  /** Newest-first records for that session and the connected project. */
   readonly operations: readonly OperationView[]
   /** Records retained for that session. */
   readonly retained: number
@@ -495,8 +497,11 @@ function narrowSnapshot(raw: unknown): SnapshotView | undefined {
     }
   }
   const sessionId = field(raw, 'sessionId')
+  const connected = field(raw, 'connected')
+  if (typeof connected !== 'boolean') return undefined
   return {
     sessionId: typeof sessionId === 'string' && sessionId !== '' ? sessionId : null,
+    connected,
     operations,
     retained: num(raw, 'retained') ?? operations.length,
     totalRetained: num(raw, 'totalRetained') ?? operations.length,
@@ -754,7 +759,7 @@ export async function fetchSnapshot(
   if (!reply.ok) return { ok: false, code: reply.code, message: reply.message }
   const snapshot = narrowSnapshot(reply.value)
   if (snapshot === undefined) {
-    return { ok: false, code: 'malformed', message: 'The host returned a snapshot the panel cannot read.' }
+    return { ok: false, code: 'malformed', message: 'The host returned a snapshot this client cannot read: the host and client plugin builds differ. Restart the host, then hard-refresh this page (Ctrl+F5).' }
   }
   return { ok: true, snapshot }
 }
@@ -787,6 +792,8 @@ export interface ToolchainComponentView {
   readonly remoteCommit?: string | undefined
   /** Modified/untracked files in the checkout. */
   readonly dirtyFiles: number
+  /** Project plugins whose descriptor declares a dependency on this plugin. */
+  readonly referencedBy?: readonly string[] | undefined
   /** The prompt the item's action sends, when it has one. */
   readonly prompt?: string | undefined
   /** The prompt the item's uninstall action sends, when that is meaningful. */
@@ -821,6 +828,8 @@ export interface ToolchainRemoteControlView {
   readonly descriptor?: string | undefined
   /** The message the Enable action sends, when enabling is needed. */
   readonly prompt?: string | undefined
+  /** The message the Disable action sends, when disabling is possible. */
+  readonly disablePrompt?: string | undefined
 }
 
 /** One plugin dependency, installed next to the tracked component. */
@@ -900,6 +909,9 @@ function narrowComponent(source: unknown): ToolchainComponentView | undefined {
       : {}),
     ...(bool(source, 'managed') === undefined ? {} : { managed: bool(source, 'managed') }),
     ...(text(source, 'prompt') === undefined ? {} : { prompt: text(source, 'prompt') }),
+    ...(narrowStringArray(field(source, 'referencedBy')) === undefined
+      ? {}
+      : { referencedBy: narrowStringArray(field(source, 'referencedBy')) }),
   }
 }
 
@@ -950,6 +962,7 @@ function narrowRemoteControl(source: unknown): ToolchainRemoteControlView | unde
     enabled,
     ...(text(source, 'descriptor') === undefined ? {} : { descriptor: text(source, 'descriptor') }),
     ...(text(source, 'prompt') === undefined ? {} : { prompt: text(source, 'prompt') }),
+    ...(text(source, 'disablePrompt') === undefined ? {} : { disablePrompt: text(source, 'disablePrompt') }),
   }
 }
 

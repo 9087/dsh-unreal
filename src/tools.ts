@@ -78,6 +78,8 @@ export interface ToolDeps {
   readonly warn?: ((line: string) => void) | undefined
   /** Runner for the standalone InsightCli Program (optional in tests). */
   readonly insight?: InsightCli | undefined
+  /** The connected editor's identity, stamped on each record for project scoping. */
+  readonly editorIdentity?: (() => Promise<{ projectDir?: string | undefined; projectName?: string | undefined } | undefined>) | undefined
   /**
    * Resolve when the editor-side dependency every tool needs is present.
    *
@@ -516,6 +518,9 @@ async function record(
   const time = deps.now()
   const sessionId = sessionOf(exec)
   const trail = outcome.trail
+  const editor = deps.editorIdentity === undefined
+    ? undefined
+    : await deps.editorIdentity().catch(() => undefined)
   const record = {
     id: `${time}-${exec.callId === '' ? randomUUID() : exec.callId}`,
     time,
@@ -524,6 +529,7 @@ async function record(
     // Record schema generation: absent on rows written before typed Details.
     recordVersion: 2,
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(editor?.projectDir === undefined || editor.projectDir === '' ? {} : { projectDir: editor.projectDir }),
     ...(exec.callId === '' ? {} : { callId: exec.callId }),
     ...(outcome.errorCode === undefined ? {} : { errorCode: outcome.errorCode }),
     ...(outcome.errorMessage === undefined ? {} : { errorMessage: outcome.errorMessage }),
