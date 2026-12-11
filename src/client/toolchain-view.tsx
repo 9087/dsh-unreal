@@ -2,12 +2,12 @@
  * The toolchain control: a small button in the panel's Editor row, and the
  * dialog it opens.
  *
- * The dialog lists one item per tracked repository (the EditorAutomation UE
- * plugin and the InsightCLI external program). Each item carries its details
+ * The dialog lists the tracked EditorAutomation plugin, followed by the
+ * InsightCore dependency it installs alongside. The item carries its details
  * inline — install mode, path, commits, local edits, repository — plus an action
- * button when that repository can be installed or updated. Actions never run in
- * the panel: the button asks for confirmation, then sends the host-prepared
- * prompt into the current conversation and the agent does the work.
+ * button when it can be installed or updated. Actions never run in the panel:
+ * the button asks for confirmation, then sends the host-prepared prompt into the
+ * current conversation and the agent does the work.
  *
  * All data comes from the host's read-only `toolchain` endpoint; the panel
  * itself never touches git, the filesystem, or the editor.
@@ -30,7 +30,7 @@ import {
   statusLabel,
 } from './toolchain-model.ts'
 import { fetchToolchain } from './wire.ts'
-import type { RpcCaller, ToolchainComponentView, ToolchainReportView } from './wire.ts'
+import type { RpcCaller, ToolchainDependencyView, ToolchainReportView } from './wire.ts'
 
 /** How often the control re-reads the report (for the "update available" dot). */
 const POLL_MS = 30_000
@@ -80,7 +80,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
   const [open, setOpen] = useState(false)
   /** Bumped on open, so the effect below re-reads the report immediately. */
   const [reloadKey, setReloadKey] = useState(0)
-  const [pending, setPending] = useState<{ component: ToolchainComponentView; prompt: string } | undefined>(undefined)
+  const [pending, setPending] = useState<{ id: string; title: string; prompt: string } | undefined>(undefined)
   const [notice, setNotice] = useState<string | undefined>(undefined)
 
   useEffect(() => {
@@ -217,9 +217,9 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                           title={component.repoUrl}
                           onClick={event => { event.stopPropagation() }}
                         >
-                          {tr(componentNameKey(component.id))}
+                          {tr(componentNameKey())}
                         </a>
-                        <span className={css.toolchainKind}>{tr(kindKey(component.kind))}</span>
+                        <span className={css.toolchainKind}>{tr(kindKey())}</span>
                         <span className={css.toolchainItemStatus}>{statusLabel(component, tr)}</span>
                         {component.dirtyFiles > 0 && (
                           <span className={css.toolchainWarn}>{`${String(component.dirtyFiles)} ${tr('toolchain.dirtyFiles')}`}</span>
@@ -230,7 +230,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                             type="button"
                             className={`${css.toolchainAction} ${css.toolchainActionDanger}`}
                             data-unreal-toolchain-uninstall
-                            onClick={() => { setNotice(undefined); setPending({ component, prompt: component.uninstallPrompt ?? '' }) }}
+                            onClick={() => { setNotice(undefined); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.uninstallPrompt ?? '' }) }}
                           >
                             {tr('toolchain.action.uninstall')}
                           </button>
@@ -240,7 +240,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                             type="button"
                             className={css.toolchainAction}
                             disabled={action.needsPrompt && (component.prompt === undefined || component.prompt === '')}
-                            onClick={() => { setNotice(undefined); setPending({ component, prompt: component.prompt ?? '' }) }}
+                            onClick={() => { setNotice(undefined); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.prompt ?? '' }) }}
                           >
                             {tr(action.label)}
                           </button>
@@ -255,7 +255,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                       <dl className={css.toolchainInlineFacts}>
                         {component.installPath !== undefined && (<>
                           <dt>
-                            {tr(component.kind === 'ue-plugin' ? 'toolchain.field.installPath' : 'toolchain.field.executablePath')}
+                            {tr('toolchain.field.installPath')}
                           </dt>
                           <dd className={css.mono}>{component.installPath}</dd>
                         </>)}
@@ -282,6 +282,16 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                     </div>
                   )
                 })}
+                {state.report.connected && state.report.dependency !== undefined && (
+                  <DependencyItem
+                    dependency={state.report.dependency}
+                    tr={tr}
+                    onUpdate={prompt => {
+                      setNotice(undefined)
+                      setPending({ id: state.report.dependency?.id ?? 'insight-core', title: state.report.dependency?.name ?? 'InsightCore', prompt })
+                    }}
+                  />
+                )}
               </>
             )}
             </div>
@@ -296,7 +306,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
             className={css.toolchainModal}
             role="dialog"
             aria-modal="true"
-            data-unreal-toolchain-confirm={pending.component.id}
+            data-unreal-toolchain-confirm={pending.id}
             onClick={event => { event.stopPropagation() }}
           >
             <div className={css.toolchainModalHeader}>
@@ -304,7 +314,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
             </div>
             <div className={css.toolchainModalBody}>
               <div className={css.toolchainModalSub}>
-                {tr('toolchain.confirm.body')} {tr(componentNameKey(pending.component.id))}
+                {tr('toolchain.confirm.body')} {pending.title}
               </div>
               {pending.prompt !== '' && (
                 <pre className={css.toolchainPromptPreview}>{pending.prompt}</pre>
@@ -328,5 +338,82 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
         document.body,
       )}
     </>
+  )
+}
+
+/** Props of the read-only dependency row. */
+interface DependencyItemProps {
+  /** The dependency the host reported. */
+  readonly dependency: ToolchainDependencyView
+  /** Translator. */
+  readonly tr: (key: MsgKey) => string
+  /** Ask the agent to update the dependency. */
+  readonly onUpdate: (prompt: string) => void
+}
+
+/** The InsightCore dependency: reported, never managed on its own. */
+function DependencyItem({ dependency, tr, onUpdate }: DependencyItemProps): ReactNode {
+  const present = dependency.installed
+  return (
+    <div className={css.toolchainDialogItem} data-unreal-toolchain-dependency={dependency.id}>
+      <div className={css.toolchainItemHead}>
+        <span className={css.toolchainDot} data-state={present ? 'current' : 'not-installed'} />
+        <a
+          className={css.toolchainItemName}
+          href={dependency.repoUrl}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={dependency.repoUrl}
+          onClick={event => { event.stopPropagation() }}
+        >
+          {dependency.name}
+        </a>
+        <span className={css.toolchainKind}>{tr('toolchain.dependency.title')}</span>
+        <span className={css.toolchainItemStatus}>
+          {present
+            ? (dependency.updateAvailable === true
+              ? tr('toolchain.updateAvailable')
+              : (dependency.localCommit !== undefined && dependency.remoteCommit !== undefined && dependency.localCommit === dependency.remoteCommit
+                ? tr('toolchain.current')
+                : tr('toolchain.dependency.installed')))            : tr('toolchain.dependency.missing')}
+        </span>
+        <span className={css.toolchainSpacer} />
+        {dependency.updateAvailable === true && dependency.prompt !== undefined && (
+          <button
+            type="button"
+            className={css.toolchainAction}
+            data-unreal-toolchain-dependency-update
+            onClick={() => { onUpdate(dependency.prompt ?? '') }}
+          >
+            {tr('toolchain.action.update')}
+          </button>
+        )}
+      </div>
+      {(dependency.installPath !== undefined || dependency.localCommit !== undefined) && (
+        <dl className={css.toolchainInlineFacts}>
+          {dependency.installPath !== undefined && (<>
+            <dt>{tr('toolchain.field.installPath')}</dt>
+            <dd className={css.mono}>{dependency.installPath}</dd>
+          </>)}
+          {dependency.localCommit !== undefined && (<>
+            <dt>{tr('toolchain.field.local')}</dt>
+            <dd className={css.mono}>
+              {shortCommit(dependency.localCommit)}
+              {dependency.localBranch === undefined ? '' : ` (${dependency.localBranch})`}
+            </dd>
+          </>)}
+          {dependency.sparse !== undefined && (<>
+            <dt>{tr('toolchain.field.sparse')}</dt>
+            <dd>
+              {dependency.sparse
+                ? (dependency.sparsePaths === undefined || dependency.sparsePaths.length === 0
+                  ? tr('toolchain.sparse.yes')
+                  : dependency.sparsePaths.join(', '))
+                : tr('toolchain.sparse.no')}
+            </dd>
+          </>)}
+        </dl>
+      )}
+    </div>
   )
 }

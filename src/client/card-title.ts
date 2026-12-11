@@ -307,6 +307,32 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
     }
     case 'unreal_insight_status':
       return tr('card.insightStatus')
+    case 'unreal_insight_cpu':
+    case 'unreal_insight_gpu':
+    case 'unreal_insight_rhi':
+    case 'unreal_insight_slate':
+    case 'unreal_insight_anim':
+    case 'unreal_insight_io':
+    case 'unreal_insight_net':
+    case 'unreal_insight_niagara':
+    case 'unreal_insight_physics':
+    case 'unreal_insight_shaders':
+    case 'unreal_insight_threads':
+    case 'unreal_insight_tasks':
+    case 'unreal_insight_symbols':
+    case 'unreal_insight_counters':
+    case 'unreal_insight_memory':
+    case 'unreal_insight_marks':
+    case 'unreal_insight_loadtime':
+    case 'unreal_insight_gc': {
+      const params = operation.params !== null && typeof operation.params === 'object' && !Array.isArray(operation.params)
+        ? operation.params as Record<string, unknown>
+        : undefined
+      const group = operation.tool.slice('unreal_insight_'.length).replace(/_/gu, '-')
+      const action = typeof params?.['action'] === 'string' && params['action'] !== '' ? params['action'] : ''
+      const command = action === '' ? group : `${group} ${action}`
+      return fill(tr('card.insightCommand'), { name: command })
+    }
     case 'unreal_insight_info':
     case 'unreal_insight_frames':
     case 'unreal_insight_query': {

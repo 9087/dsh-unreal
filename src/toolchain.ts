@@ -36,23 +36,60 @@ export const AUTOMATION_REF = 'main'
 /** Directory name the plugin is installed under inside `<Project>/Plugins`. */
 export const PLUGIN_DIR_NAME = 'EditorAutomation'
 
-/** Directory name InsightCLI's Program target uses under Source/Programs. */
-export const INSIGHT_DIR_NAME = 'InsightCli'
+/** Directory name of the InsightCore dependency plugin under `<Project>/Plugins`. */
+export const INSIGHT_CORE_DIR_NAME = 'InsightCore'
 
-/** Where InsightCLI's source lives (an external program, not a UE plugin). */
+/** Repository the InsightCore dependency is installed from. */
 export const INSIGHT_REPO_URL = 'https://github.com/9087/InsightCli.git'
 
-/** The GitHub `owner/name` slug for InsightCLI. */
-export const INSIGHT_REPO_SLUG = '9087/InsightCli'
-
-/** Branch the InsightCLI flow tracks. */
+/** Branch the InsightCore dependency tracks. */
 export const INSIGHT_REF = 'main'
 
+/** The GitHub `owner/name` slug the InsightCore update check reads. */
+export const INSIGHT_REPO_SLUG = '9087/InsightCli'
+
 /** One entry in the banner's repository list. */
-export type ToolchainComponentId = 'editor-automation' | 'insight-cli'
+export type ToolchainComponentId = 'editor-automation'
 
 /** What kind of thing a component is. */
-export type ToolchainComponentKind = 'ue-plugin' | 'external-program'
+export type ToolchainComponentKind = 'ue-plugin'
+
+/**
+ * A plugin EditorAutomation depends on, installed next to it.
+ *
+ * Dependencies are not managed on their own: they are installed as part of the
+ * plugin's install/update flow, so the panel only reports where they are.
+ */
+export interface ToolchainDependencyStatus {
+  /** Stable identity the client localizes. */
+  readonly id: 'insight-core'
+  /** Plugin name. */
+  readonly name: string
+  /** Repository the dependency is installed from. */
+  readonly repoUrl: string
+  /** Tracked branch. */
+  readonly ref: string
+  /** Whether the plugin directory exists. */
+  readonly installed: boolean
+  /** Absolute plugin directory. */
+  readonly installPath?: string | undefined
+  /** How the directory is installed, when it exists. */
+  readonly mode?: ToolchainInstallMode | undefined
+  /** Local commit, when the directory is a readable checkout. */
+  readonly localCommit?: string | undefined
+  /** Local branch, when known. */
+  readonly localBranch?: string | undefined
+  /** Whether the checkout uses a sparse working tree (plugin-only files). */
+  readonly sparse?: boolean | undefined
+  /** Repository-relative directories kept by the sparse working tree. */
+  readonly sparsePaths?: readonly string[] | undefined
+  /** Newest commit of the tracked branch, when GitHub answered. */
+  readonly remoteCommit?: string | undefined
+  /** Whether the checkout is behind the tracked branch. */
+  readonly updateAvailable?: boolean | undefined
+  /** The message the update action sends, when an update is available. */
+  readonly prompt?: string | undefined
+}
 
 /** One repository entry the banner lists. */
 export interface ToolchainComponentStatus {
@@ -102,6 +139,8 @@ export interface ToolchainReport {
   readonly checkedAt: number
   /** One item per tracked repository. */
   readonly components: readonly ToolchainComponentStatus[]
+  /** Plugins the tracked component depends on, installed next to it. */
+  readonly dependency?: ToolchainDependencyStatus | undefined
 }
 
 /** How the plugin is installed in the project. */
@@ -190,18 +229,16 @@ export interface ToolchainProbeDeps {
    * project path while the plugin is missing.
    */
   readonly probeProjectInfo?: ((signal?: AbortSignal) => Promise<ProjectInfoView | undefined>) | undefined
-  /** Newest commit of InsightCLI's tracked ref. */
-  readonly latestInsightCommit?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
   /** Engine root (BlueprintPathsLibrary.EngineDir), for engine-level programs. */
   readonly engineDir?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
-  /** Whether one built file exists (a Program executable). */
-  readonly fileExists?: ((path: string) => Promise<boolean>) | undefined
   /** Read one text file (used to read a checkout's HEAD without running git). */
   readonly readFile?: ((path: string) => Promise<string | undefined>) | undefined
   /** Run one git command in a directory and resolve its stdout. */
   readonly git?: ((args: readonly string[], cwd: string, signal?: AbortSignal) => Promise<string>) | undefined
   /** Newest commit of the tracked ref, or `undefined` when the check failed. */
   readonly latestCommit?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
+  /** Newest commit of the InsightCore dependency's tracked ref. */
+  readonly latestInsightCommit?: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined
   /** Directory probe. */
   readonly isDirectory?: ((path: string) => Promise<boolean>) | undefined
   /** Link target of a junction/symlink, or `undefined` for a real directory. */
@@ -286,15 +323,6 @@ export class ToolchainProbe {
    */
   async report(signal?: AbortSignal): Promise<ToolchainReport> {
     const editor = await this.status(signal)
-    const insightRemote = await this.latestInsightCommit(signal).catch(() => undefined)
-    const engineDir = await this.engineDirValue(signal)
-    const insight = await this.probeInsight(editor.projectDir, engineDir, insightRemote)
-    const insightWithPrompt: ToolchainComponentStatus = {
-      ...insight,
-      ...(insight.managed === false
-        ? {}
-        : { prompt: buildInsightPrompt(insight), uninstallPrompt: buildUninstallPrompt(insight) }),
-    }
     const editorComponent: ToolchainComponentStatus = {
       id: 'editor-automation',
       kind: 'ue-plugin',
@@ -315,17 +343,20 @@ export class ToolchainProbe {
       ...editorComponent,
       ...(editor.managed === false ? {} : { uninstallPrompt: buildUninstallPrompt(editorComponent) }),
     }
+    const insightRemote = await this.latestInsightCommit(signal)
+    const dependency = await this.probeDependency(editor.projectDir, insightRemote)
     return {
       connected: editor.connected,
       ...(editor.projectDir === undefined ? {} : { projectDir: editor.projectDir }),
       ...(editor.projectName === undefined ? {} : { projectName: editor.projectName }),
       ...(editor.engineVersion === undefined ? {} : { engineVersion: editor.engineVersion }),
       checkedAt: editor.checkedAt,
-      components: [editorWithUninstall, insightWithPrompt],
+      components: [editorWithUninstall],
+      dependency,
     }
   }
 
-  /** Newest InsightCLI commit, cached like the plugin's. */
+  /** Newest InsightCore commit, cached like the plugin's. */
   private async latestInsightCommit(signal?: AbortSignal): Promise<string | undefined> {
     const now = this.now()
     if (this.insightRemote !== undefined && now - this.insightRemote.at < this.insightRemote.ttlMs) return this.insightRemote.value
@@ -336,102 +367,105 @@ export class ToolchainProbe {
     return value
   }
 
+  /** Locate the InsightCore dependency plugin and read its checkout identity. */
+  private async probeDependency(projectDir: string | undefined, remoteCommit: string | undefined): Promise<ToolchainDependencyStatus> {
+    const base: ToolchainDependencyStatus = {
+      id: 'insight-core',
+      name: 'InsightCore',
+      repoUrl: INSIGHT_REPO_URL,
+      ref: INSIGHT_REF,
+      installed: false,
+    }
+    if (projectDir === undefined || projectDir === '') return base
+    const installPath = join(projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)
+    if (!(await this.directoryExists(installPath))) return base
+
+    const linkTarget = await this.linkOf(installPath)
+    const gitDirExists = await this.directoryExists(join(installPath, '.git'))
+    const mode: ToolchainInstallMode = linkTarget !== undefined ? 'junction' : gitDirExists ? 'git' : 'copy'
+    let localCommit: string | undefined
+    let localBranch: string | undefined
+    const git = this.gitRunner()
+    if (git !== undefined && mode !== 'copy') {
+      try { localCommit = (await git(['rev-parse', 'HEAD'], installPath)).trim() } catch { localCommit = undefined }
+      try { localBranch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], installPath)).trim() } catch { localBranch = undefined }
+    }
+    if (localCommit === undefined && mode !== 'copy') {
+      const head = await this.readHeadWithoutGit(installPath).catch(() => undefined)
+      if (head?.commit !== undefined) {
+        localCommit = head.commit
+        localBranch = head.branch ?? localBranch
+      }
+    }
+    // A sparse checkout keeps only the plugin files; report that explicitly
+    // because it is the recommended layout for this dependency.
+    let sparse: boolean | undefined
+    let sparsePaths: string[] | undefined
+    if (mode !== 'copy') {
+      if (git !== undefined) {
+        try { sparse = (await git(['config', '--bool', 'core.sparseCheckout'], installPath)).trim() === 'true' } catch { sparse = undefined }
+        if (sparse === true) {
+          try {
+            sparsePaths = (await git(['sparse-checkout', 'list'], installPath))
+              .split(/\r?\n/u)
+              .map(line => line.trim())
+              .filter(line => line !== '')
+          } catch {
+            sparsePaths = undefined
+          }
+        }
+      }
+      if (sparse === undefined) sparse = await this.fileExistsViaRead(join(installPath, '.git', 'info', 'sparse-checkout'))
+      if (sparse === true && sparsePaths === undefined) {
+        sparsePaths = await this.sparsePathsFromFile(join(installPath, '.git', 'info', 'sparse-checkout'))
+      }
+    }
+    const updateAvailable = localCommit !== undefined && remoteCommit !== undefined && localCommit !== remoteCommit
+    const status: ToolchainDependencyStatus = {
+      ...base,
+      installed: true,
+      installPath,
+      mode,
+      ...(localCommit === undefined ? {} : { localCommit }),
+      ...(localBranch === undefined || localBranch === '' ? {} : { localBranch }),
+      ...(sparse === undefined ? {} : { sparse }),
+      ...(sparsePaths === undefined ? {} : { sparsePaths }),
+      ...(remoteCommit === undefined ? {} : { remoteCommit }),
+      ...(updateAvailable ? { updateAvailable: true } : {}),
+    }
+    const prompt = status.updateAvailable === true ? buildDependencyPrompt(status) : undefined
+    return prompt === undefined ? status : { ...status, prompt }
+  }
+
   /** The engine root, when the connected editor can name it. */
   private async engineDirValue(signal?: AbortSignal): Promise<string | undefined> {
     if (this.deps.engineDir === undefined) return undefined
     return await this.deps.engineDir(signal).catch(() => undefined)
   }
 
-  /** Whether one file exists. */
-  private async fileExists(path: string): Promise<boolean> {
-    if (this.deps.fileExists !== undefined) return await this.deps.fileExists(path).catch(() => false)
-    try {
-      const info = await lstat(path)
-      return info.isFile() || info.isSymbolicLink()
-    } catch {
-      return false
+  /**
+   * Repository-relative directories from a sparse-checkout file.
+   *
+   * Cone-mode files list `/Dir/` entries plus root markers (a `/*` include and
+   * `!` excludes); older pattern files list include/exclude patterns, which are
+   * reported verbatim.
+   */
+  private async sparsePathsFromFile(path: string): Promise<string[] | undefined> {
+    const text = await this.readTextFile(path)
+    if (text === undefined) return undefined
+    const directories: string[] = []
+    for (const line of text.split(/\r?\n/u)) {
+      const trimmed = line.trim()
+      if (trimmed === '' || trimmed === '/*' || trimmed.startsWith('!')) continue
+      const relative = trimmed.replace(/^\//u, '').replace(/\/$/u, '')
+      if (relative !== '' && !relative.includes('*')) directories.push(relative)
     }
+    return directories.length === 0 ? undefined : directories
   }
 
-  /**
-   * Detect InsightCLI inside the connected project and the engine it runs from.
-   *
-   * InsightCLI is a UE Program target, so its two legitimate homes are
-   * `<Project>/Source/Programs/InsightCli` (project-local, built into
-   * `<Project>/Binaries/Win64`) and `<Engine>/Source/Programs/InsightCli`
-   * (engine-level, built into `<Engine>/Binaries/Win64`). A binary on PATH is
-   * deliberately not consulted: a program installed outside both locations is
-   * not the tracked installation this panel can update.
-   */
-  private async probeInsight(
-    projectDir: string | undefined,
-    engineDir: string | undefined,
-    remoteCommit: string | undefined,
-  ): Promise<ToolchainComponentStatus> {
-    const roots: Array<{ root: string; location: ToolchainInstallLocation }> = []
-    if (projectDir !== undefined && projectDir !== '') roots.push({ root: projectDir, location: 'project' })
-    if (engineDir !== undefined && engineDir !== '') roots.push({ root: engineDir, location: 'engine' })
-
-    for (const candidate of roots) {
-      const sourcePath = join(candidate.root, 'Source', 'Programs', INSIGHT_DIR_NAME)
-      const binaryPath = join(candidate.root, 'Binaries', 'Win64', `${INSIGHT_DIR_NAME}.exe`)
-      const hasSource = await this.directoryExists(sourcePath)
-      const hasBinary = await this.fileExists(binaryPath)
-      if (!hasSource && !hasBinary) continue
-
-      const checkout = hasSource && await this.directoryExists(join(sourcePath, '.git'))
-      let localCommit: string | undefined
-      let localBranch: string | undefined
-      let dirtyFiles = 0
-      const git = this.gitRunner()
-      if (checkout && git !== undefined) {
-        try { localCommit = (await git(['rev-parse', 'HEAD'], sourcePath)).trim() } catch { localCommit = undefined }
-        try { localBranch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], sourcePath)).trim() } catch { localBranch = undefined }
-        try {
-          dirtyFiles = (await git(['status', '--porcelain'], sourcePath)).split('\n').filter(line => line.trim() !== '').length
-        } catch {
-          dirtyFiles = 0
-        }
-      }
-      if (localCommit === undefined && checkout) {
-        const head = await this.readHeadWithoutGit(sourcePath).catch(() => undefined)
-        if (head?.commit !== undefined) {
-          localCommit = head.commit
-          localBranch = head.branch ?? localBranch
-        }
-      }
-      const installPath = hasSource ? sourcePath : binaryPath
-      const state: ToolchainState = !checkout || localCommit === undefined || remoteCommit === undefined
-        ? 'unknown'
-        : localCommit === remoteCommit
-          ? (dirtyFiles > 0 ? 'local-changes' : 'current')
-          : 'update-available'
-      return {
-        id: 'insight-cli',
-        kind: 'external-program',
-        state,
-        repoUrl: INSIGHT_REPO_URL,
-        ref: INSIGHT_REF,
-        mode: checkout ? 'git' : 'copy',
-        installPath,
-        location: candidate.location,
-        managed: candidate.location === 'project',
-        dirtyFiles,
-        ...(localCommit === undefined ? {} : { localCommit }),
-        ...(localBranch === undefined || localBranch === '' ? {} : { localBranch }),
-        ...(remoteCommit === undefined ? {} : { remoteCommit }),
-      }
-    }
-    return {
-      id: 'insight-cli',
-      kind: 'external-program',
-      state: 'not-installed',
-      repoUrl: INSIGHT_REPO_URL,
-      ref: INSIGHT_REF,
-      managed: true,
-      dirtyFiles: 0,
-      ...(remoteCommit === undefined ? {} : { remoteCommit }),
-    }
+  /** Whether one text file can be read (used for the sparse-checkout marker). */
+  private async fileExistsViaRead(path: string): Promise<boolean> {
+    return (await this.readTextFile(path)) !== undefined
   }
 
   /** Read one file as text, or `undefined`. */
@@ -725,13 +759,35 @@ export async function fetchLatestAutomationCommit(signal?: AbortSignal): Promise
 }
 
 /**
- * Newest commit of the tracked InsightCLI branch.
+ * Newest commit of the tracked InsightCore branch.
  *
  * @param signal - caller cancellation.
  * @returns the commit sha, or `undefined`.
  */
 export async function fetchLatestInsightCommit(signal?: AbortSignal): Promise<string | undefined> {
   return await fetchLatestCommit(INSIGHT_REPO_SLUG, INSIGHT_REF, signal)
+}
+
+/**
+ * The message the dependency item's Update button sends.
+ *
+ * The dependency is a sparse checkout, so the update keeps the sparse working
+ * tree and only advances the commit; the rebuilt module must match the editor.
+ *
+ * @param dependency - the dependency status being updated.
+ * @returns the prompt, or `undefined` when there is nothing to update.
+ */
+export function buildDependencyPrompt(dependency: ToolchainDependencyStatus): string | undefined {
+  if (dependency.updateAvailable !== true || dependency.installPath === undefined) return undefined
+  const local = dependency.localCommit === undefined ? '未知' : dependency.localCommit.slice(0, 12)
+  const remote = dependency.remoteCommit === undefined ? '未知' : dependency.remoteCommit.slice(0, 12)
+  return [
+    '[dsh-unreal] 请更新依赖插件 InsightCore（EditorAutomation 依赖它）。',
+    `- 插件目录：${dependency.installPath}（sparse checkout，保持稀疏，不要关闭 sparse）`,
+    `- 本地 commit：${local}；远端 ${dependency.ref}：${remote}`,
+    `- 源码仓库：${dependency.repoUrl}`,
+    '步骤：1) 先确认工作区没有本地修改（git status），有就先备份/提交；2) git fetch origin 后同步到 origin/' + dependency.ref + '（git reset --hard origin/' + dependency.ref + '，或 ff-only merge），保持 sparse-checkout 设置不变；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 用 UBT 编译 <项目>Editor Win64 Development -Project=<uproject>，重新生成 UnrealEditor-InsightCore 模块；5) 重新打开编辑器并用 unreal_ping 验证，然后刷新工具链面板确认状态。每步告诉我结果。',
+  ].join('\n')
 }
 
 /**
@@ -753,7 +809,11 @@ export function buildToolchainPrompt(status: ToolchainStatus): string | undefine
       `- 项目目录：${status.projectDir}${where}`,
       `- 源码仓库：${repo}`,
       `- 目标目录：${status.installPath}（当前不存在）`,
-      '步骤：1) 把仓库 clone 到目标目录（保持是 git checkout，不要只拷文件）；2) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；3) 用 UBT 编译 <项目>Editor Win64 Development -Project=<uproject>；4) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
+      `- 依赖插件 InsightCore：源码仓库 ${INSIGHT_REPO_URL}（ref ${INSIGHT_REF}），安装到 ${join(status.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)}`,
+      '  依赖请用**稀疏检出**安装（仓库里还有 CLI 源码和 78MB 测试 trace，插件不需要）：',
+      `  git clone --depth 1 --filter=blob:none --sparse ${INSIGHT_REPO_URL} "${join(status.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)}"`,
+      `  git -C "${join(status.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)}" sparse-checkout set Source`,
+      '步骤：1) 先按上面命令稀疏安装依赖插件 InsightCore（EditorAutomation 依赖它，缺失会加载失败）；2) 把 EditorAutomation 仓库 clone 到目标目录（保持是 git checkout，不要只拷文件）；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 用 UBT 编译 <项目>Editor Win64 Development -Project=<uproject>；5) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
     ].join('\n')
   }
   if (status.state === 'unknown' && status.mode === 'copy') {
@@ -794,52 +854,6 @@ export function buildToolchainPrompt(status: ToolchainStatus): string | undefine
 }
 
 /**
- * The message the InsightCLI item's button sends.
- *
- * InsightCLI is a UE Program target, so there is no editor restart and no
- * `.uplugin`: installing it means a checkout under `Source/Programs/InsightCli`
- * plus a Program build into `Binaries/Win64`. A binary on PATH is not tracked by
- * this panel, so every prompt asks for the project/engine checkout layout.
- *
- * @param component - the InsightCLI item.
- * @returns the prompt, or `undefined` when there is nothing to do.
- */
-export function buildInsightPrompt(component: ToolchainComponentStatus): string | undefined {
-  if (component.state === 'not-installed') {
-    return [
-      '[dsh-unreal] 请安装 InsightCLI（UE Program，不是插件，也不是 PATH 里的独立工具）。',
-      `- 源码仓库：${component.repoUrl}（ref ${component.ref}）`,
-      '- 安装位置：clone 到当前连接的 uproject 工程的 Source/Programs/InsightCli（保持 git checkout，便于检测更新）。',
-      '- 构建：用该工程的引擎与 UBT 编译 InsightCli Program target（Win64 Development），产物应在 <Project>/Binaries/Win64/InsightCli.exe。',
-      '- 完成后运行一次 `InsightCli.exe --help` 验证，并告诉我源码路径、commit 和产物路径。',
-    ].join('\n')
-  }
-  if (component.state === 'unknown') {
-    return [
-      '[dsh-unreal] InsightCLI 已安装，但版本无法检测，请接入可更新的构建布局。',
-      `- 已检测到的位置：${component.installPath ?? '未知'}`,
-      `- 源码仓库：${component.repoUrl}（ref ${component.ref}${component.remoteCommit === undefined ? '' : `，最新 ${component.remoteCommit.slice(0, 12)}`}）`,
-      '- 请把源码放到 <Project>/Source/Programs/InsightCli 的 git checkout（或 Engine/Source/Programs/InsightCli），用 UBT 重新构建 Program target，确认 Binaries/Win64/InsightCli.exe 与当前 commit 对应；不要依赖 PATH 里的副本。',
-    ].join('\n')
-  }
-  if (component.state === 'update-available' || component.state === 'local-changes') {
-    const local = component.localCommit === undefined ? '未知' : component.localCommit.slice(0, 12)
-    const remote = component.remoteCommit === undefined ? '未知' : component.remoteCommit.slice(0, 12)
-    const dirty = component.dirtyFiles > 0 ? `有本地未提交修改（${String(component.dirtyFiles)} 个文件），合并时不要丢改动` : '工作区干净'
-    return [
-      component.state === 'update-available'
-        ? '[dsh-unreal] 请更新 InsightCLI。'
-        : '[dsh-unreal] InsightCLI 工作区有本地修改，请检查并提交或合并。',
-      `- 源码目录：${component.installPath ?? '未知'}（分支 ${component.localBranch ?? '未知'}）`,
-      `- 本地 commit：${local}；远端 ${component.ref}：${remote}；${dirty}`,
-      `- 源码仓库：${component.repoUrl}`,
-      '步骤：1) git fetch 后先看 diff 并处理本地修改；2) 同步到目标 commit；3) 用 UBT 重新编译 InsightCli Program target，覆盖 <Project>/Binaries/Win64/InsightCli.exe；4) 运行一次 `--help` 验证；不需要重启编辑器。',
-    ].join('\n')
-  }
-  return undefined
-}
-
-/**
  * The message the item's uninstall action sends.
  *
  * Uninstalling is destructive (the directory, and for a UE plugin the built
@@ -855,21 +869,13 @@ export function buildUninstallPrompt(component: ToolchainComponentStatus): strin
   const dirty = component.dirtyFiles > 0
     ? `有 ${String(component.dirtyFiles)} 处本地修改，删除前必须先备份`
     : '没有本地修改'
-  if (component.kind === 'ue-plugin') {
-    const scope = component.location === 'engine'
-      ? '（引擎级安装：会影响所有使用该引擎的项目，请删除前再确认一次）'
-      : '（项目级安装：只影响当前 uproject）'
-    return [
-      '[dsh-unreal] 请卸载 EditorAutomation 插件。',
-      `- 插件目录：${component.installPath ?? '未知'}${scope}`,
-      `- 安装方式：${component.mode ?? '未知'}；${dirty}`,
-      '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) junction 只删链接本身，不要删目标；git 检出先备份或提交本地修改；3) 关闭编辑器后把目录改名成备份（不要直接永久删除），必要时再清理；4) 重新编译项目/引擎；5) 重新打开编辑器，确认插件已缺失、工具调用会失败，并把结果告诉我。',
-    ].join('\n')
-  }
+  const scope = component.location === 'engine'
+    ? '（引擎级安装：会影响所有使用该引擎的项目，请删除前再确认一次）'
+    : '（项目级安装：只影响当前 uproject）'
   return [
-    '[dsh-unreal] 请卸载 InsightCLI（UE Program）。',
-    `- 当前安装位置：${component.installPath ?? '未知'}${component.location === 'engine' ? '（引擎级）' : '（项目级）'}`,
-    `- ${dirty}`,
-    '步骤：1) 备份或删除 Source/Programs/InsightCli 与对应的 Binaries/Win64/InsightCli.exe（只移除这一份）；2) 不需要重启编辑器；3) 完成后刷新工具链面板确认状态变为 Not Installed。',
+    '[dsh-unreal] 请卸载 EditorAutomation 插件。',
+    `- 插件目录：${component.installPath ?? '未知'}${scope}`,
+    `- 安装方式：${component.mode ?? '未知'}；${dirty}`,
+    '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) junction 只删链接本身，不要删目标；git 检出先备份或提交本地修改；3) 关闭编辑器后把目录改名成备份（不要直接永久删除），必要时再清理；4) 询问用户是否同时移除依赖插件 InsightCore（<Project>/Plugins/InsightCore），默认只在用户同意时移除；5) 重新编译项目/引擎；6) 重新打开编辑器，确认插件已缺失、工具调用会失败，并把结果告诉我。',
   ].join('\n')
 }

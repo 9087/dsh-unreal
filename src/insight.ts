@@ -19,27 +19,92 @@ import { execFile } from 'node:child_process'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+/** One option a command group accepts (camelCase tool argument → CLI flag). */
+export const INSIGHT_OPTION_FLAGS = {
+  limit: '--limit',
+  frameIndex: '--frame-index',
+  frameRange: '--frame-range',
+  breakdown: '--breakdown',
+  timeStart: '--time-start',
+  timeEnd: '--time-end',
+  thread: '--thread',
+  view: '--view',
+  by: '--by',
+  pass: '--pass',
+  actor: '--actor',
+  system: '--system',
+  name: '--name',
+  keyword: '--keyword',
+  window: '--window',
+  t1: '--t1',
+  t2: '--t2',
+  depth: '--depth',
+  top: '--top',
+} as const
+
+/** One option name the group tools understand. */
+export type InsightOptionName = keyof typeof INSIGHT_OPTION_FLAGS
+
+/** One command group, its actions and the options its commands accept. */
+export interface InsightGroupSpec {
+  /** The CLI group token, e.g. `cpu`. */
+  readonly group: string
+  /** Documented actions in the group. */
+  readonly actions: readonly string[]
+  /** Shared options the group's commands accept. */
+  readonly options: readonly InsightOptionName[]
+  /** One-line description for the tool description. */
+  readonly summary: string
+}
+
+/** The documented command surface, one entry per group. */
+export const INSIGHT_GROUP_SPECS: readonly InsightGroupSpec[] = [
+  { group: 'info', actions: ['summary', 'channels', 'capabilities'], options: [], summary: 'trace/session metadata and trace channels' },
+  { group: 'frames', actions: ['summary', 'slowest', 'detail'], options: ['limit', 'frameIndex', 'frameRange', 'breakdown'], summary: 'frame budget and slow-frame ranking' },
+  { group: 'cpu', actions: ['top', 'stack', 'hot-functions'], options: ['thread', 'limit', 'frameIndex', 'view'], summary: 'CPU scope and function hotspots' },
+  { group: 'gpu', actions: ['top', 'pass-detail', 'passes'], options: ['frameIndex', 'limit', 'pass'], summary: 'GPU pass costs and details' },
+  { group: 'rhi', actions: ['summary', 'drawcalls', 'top-materials', 'top-meshes'], options: ['frameIndex', 'limit'], summary: 'RHI drawcall and resource hotspots' },
+  { group: 'slate', actions: ['top-widgets', 'paint-cost', 'invalidation-rate'], options: ['by', 'limit', 'timeStart', 'timeEnd'], summary: 'Slate/UMG widget costs' },
+  { group: 'anim', actions: ['top-actors', 'graph', 'skinning'], options: ['actor', 'limit'], summary: 'animation actor, graph and skinning costs' },
+  { group: 'io', actions: ['summary', 'slowest-reads', 'top-files'], options: ['limit'], summary: 'file I/O reads and hotspots' },
+  { group: 'net', actions: ['summary', 'top-actors', 'top-rpcs', 'bandwidth-series'], options: ['limit', 'timeStart', 'timeEnd'], summary: 'network traffic and RPC hotspots' },
+  { group: 'niagara', actions: ['top-systems', 'emitter-cost'], options: ['system', 'limit'], summary: 'Niagara system and emitter costs' },
+  { group: 'physics', actions: ['summary', 'solver-stages', 'top-bodies'], options: ['frameIndex', 'limit'], summary: 'physics solver stages and bodies' },
+  { group: 'shaders', actions: ['compile-events', 'pso-cache-misses'], options: ['limit'], summary: 'shader compile events and PSO misses' },
+  { group: 'threads', actions: ['waits', 'wait-chain'], options: ['thread', 'depth', 'timeStart', 'timeEnd'], summary: 'thread waits and wait chains' },
+  { group: 'tasks', actions: ['top', 'critical-path'], options: ['frameIndex', 'top', 'limit'], summary: 'task graph hotspots and critical path' },
+  { group: 'symbols', actions: ['resolve'], options: ['name'], summary: 'symbol resolution' },
+  { group: 'counters', actions: ['list', 'series', 'stats'], options: ['name', 'timeStart', 'timeEnd'], summary: 'counter catalog, series and statistics' },
+  { group: 'memory', actions: ['summary', 'peak', 'series', 'tags', 'alloc-top', 'diff', 'leak-suspect'], options: ['by', 'limit', 'window', 't1', 't2'], summary: 'memory tags, allocations and leak suspects' },
+  { group: 'marks', actions: ['search', 'around'], options: ['keyword', 'timeStart', 'timeEnd'], summary: 'trace marks by keyword or time' },
+  { group: 'loadtime', actions: ['summary', 'packages', 'slowest', 'timeline'], options: ['limit', 'timeStart', 'timeEnd'], summary: 'asset load times and packages' },
+  { group: 'gc', actions: ['summary', 'events', 'longest'], options: ['limit'], summary: 'garbage collection events' },
+]
+
 /** Top-level command groups the CLI documents. */
-export const INSIGHT_GROUPS = [
-  'info',
-  'frames',
-  'cpu',
-  'gpu',
-  'rhi',
-  'anim',
-  'slate',
-  'io',
-  'net',
-  'niagara',
-  'physics',
-  'shaders',
-  'threads',
-  'tasks',
-  'loadtime',
-  'gc',
-  'counters',
-  'memory',
-] as const
+export const INSIGHT_GROUPS: readonly string[] = INSIGHT_GROUP_SPECS.map(spec => spec.group)
+
+/**
+ * Build one group command's argument list from the tool arguments.
+ *
+ * @param group - the CLI group token.
+ * @param action - the group action.
+ * @param values - provided tool arguments keyed by option name.
+ * @returns the arguments after the trace path.
+ */
+export function buildInsightGroupArgs(
+  group: string,
+  action: string,
+  values: Partial<Record<InsightOptionName, unknown>>,
+): string[] {
+  const args = [group, action]
+  for (const [name, flag] of Object.entries(INSIGHT_OPTION_FLAGS) as Array<[InsightOptionName, string]>) {
+    const value = values[name]
+    if (value === undefined || value === null || value === '') continue
+    args.push(flag, String(value))
+  }
+  return args
+}
 
 /** One located executable. */
 export interface InsightExecutable {
@@ -124,6 +189,50 @@ async function execFileDefault(
   })
 }
 
+/**
+ * Parse the JSON envelope out of one CLI stdout.
+ *
+ * The Program is a UE console app, so engine log lines can precede the JSON on
+ * stdout (warnings from TraceServices, cache notices). The envelope itself is
+ * pretty-printed, so it is located as the first line that opens an object or
+ * array and parsed from there.
+ *
+ * @param stdout - the process stdout.
+ * @returns the parsed value and a parse error, when any.
+ */
+export function parseInsightOutput(stdout: string): { value?: unknown; error?: string } {
+  const text = stdout.trim()
+  if (text === '') return { error: 'InsightCli printed nothing.' }
+  const direct = parseJson(text)
+  if (direct.value !== undefined) return direct
+  const lines = stdout.split(/\r?\n/u)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = (lines[index] ?? '').trimStart()
+    if (!line.startsWith('{') && !line.startsWith('[')) continue
+    const candidate = parseJson(lines.slice(index).join('\n'))
+    if (candidate.value !== undefined) return candidate
+  }
+  return { error: 'The output is not a JSON envelope (log lines only?).' }
+}
+
+/** Parse one JSON text, repairing the CLI's non-finite numbers to null. */
+function parseJson(text: string): { value?: unknown; error?: string } {
+  try {
+    return { value: JSON.parse(text) }
+  } catch {
+    // Fall through to the repair pass.
+  }
+  const repaired = text
+    // `inf`/`-inf`/`nan` are not JSON: an open last frame reports them.
+    .replace(/([[,:]\s*)(-?inf(?:inity)?|nan)(\s*[,\]}])/giu, '$1null$3')
+    .replace(/([[,:]\s*)(-?inf(?:inity)?|nan)\s*$/gimu, '$1null')
+  try {
+    return { value: JSON.parse(repaired) }
+  } catch (error: unknown) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 /** Run one InsightCli command. */
 export class InsightCli {
   private readonly deps: InsightRunnerDeps
@@ -170,23 +279,14 @@ export class InsightCli {
   ): Promise<InsightRunResult> {
     const exec = this.deps.exec ?? execFileDefault
     const outcome = await exec(executable, [trace, ...args], signal)
-    let json: unknown
-    let parseError: string | undefined
-    const text = outcome.stdout.trim()
-    if (text !== '') {
-      try {
-        json = JSON.parse(text)
-      } catch (error: unknown) {
-        parseError = error instanceof Error ? error.message : String(error)
-      }
-    }
+    const parsed = parseInsightOutput(outcome.stdout)
     return {
       ok: outcome.exitCode === 0,
       exitCode: outcome.exitCode,
       stdout: outcome.stdout,
       stderr: outcome.stderr,
-      ...(json === undefined ? {} : { json }),
-      ...(parseError === undefined ? {} : { parseError }),
+      ...(parsed.value === undefined ? {} : { json: parsed.value }),
+      ...(parsed.error === undefined ? {} : { parseError: parsed.error }),
     }
   }
 

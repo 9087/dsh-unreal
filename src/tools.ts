@@ -46,7 +46,8 @@ import type {
   KitBatchCallResult,
   KitCallFunctionResult,
 } from './kit/types.ts'
-import { INSIGHT_GROUPS, validateInsightArgs } from './insight.ts'
+import { INSIGHT_GROUP_SPECS, INSIGHT_GROUPS, INSIGHT_OPTION_FLAGS, buildInsightGroupArgs, validateInsightArgs } from './insight.ts'
+import type { InsightOptionName } from './insight.ts'
 import type { InsightCli } from './insight.ts'
 import { newScreenshotPath, pngSize } from './screenshots.ts'
 import { boundSnapshot } from './store.ts'
@@ -180,6 +181,24 @@ export const OWNED_TOOLS: ReadonlySet<string> = new Set([
   'unreal_insight_info',
   'unreal_insight_frames',
   'unreal_insight_query',
+  'unreal_insight_cpu',
+  'unreal_insight_gpu',
+  'unreal_insight_rhi',
+  'unreal_insight_slate',
+  'unreal_insight_anim',
+  'unreal_insight_io',
+  'unreal_insight_net',
+  'unreal_insight_niagara',
+  'unreal_insight_physics',
+  'unreal_insight_shaders',
+  'unreal_insight_threads',
+  'unreal_insight_tasks',
+  'unreal_insight_symbols',
+  'unreal_insight_counters',
+  'unreal_insight_memory',
+  'unreal_insight_marks',
+  'unreal_insight_loadtime',
+  'unreal_insight_gc',
   'unreal_create_datatable',
   'unreal_delete_datatable',
   'unreal_create_widget_blueprint',
@@ -330,9 +349,18 @@ async function audited<T>(
   try {
     // Prerequisite first: a missing editor or plugin must fail every write path
     // before the body starts doing local work (screenshots, file reads) that
-    // would otherwise look like a tool bug. `unreal_ping` is exempt: it is the
-    // liveness probe itself, and must answer with its own transport error.
-    if (deps.ensureEditor !== undefined && meta.tool !== 'unreal_ping') await deps.ensureEditor()
+    // would otherwise look like a tool bug. Two families are exempt:
+    // `unreal_ping` is the liveness probe itself, and the `unreal_insight_*`
+    // tools run a standalone console Program that needs no editor (the editor is
+    // only consulted to locate an installed executable).
+    if (
+      deps.ensureEditor !== undefined
+      && meta.tool !== 'unreal_ping'
+      && meta.tool !== 'unreal_set_tool_groups'
+      && !meta.tool.startsWith('unreal_insight_')
+    ) {
+      await deps.ensureEditor()
+    }
     const outcome = await withRcCapture(rcCalls, () => run(trail))
     const details = await enrich(deps, exec, rcCalls, meta.tool)
     await record(deps, exec, meta, {
@@ -1893,9 +1921,9 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
 
   ctx.tools.register(defineTool({
     name: 'unreal_set_tool_groups',
-    description: 'Enable or disable optional EditorAutomation tool groups for this agent. Call with groups=[umg], enabled=true before UMG work; UMG tools stay invisible while disabled.',
+    description: 'Enable or disable optional tool groups for this agent. UMG groups gate the UMG tools; the insight group gates the InsightCli tools. A disabled group stays invisible.',
     parameters: {
-      groups: { type: 'array', required: true, description: 'Tool groups to change.', items: { type: 'string', enum: ['umg', 'umg_editor', 'material_editor'] } },
+      groups: { type: 'array', required: true, description: 'Tool groups to change.', items: { type: 'string', enum: ['umg', 'umg_editor', 'material_editor', 'insight'] } },
       enabled: { type: 'boolean', required: true, description: 'true enables, false disables.' },
     },
     output: {
@@ -3808,7 +3836,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         return { value: { path: located.path, source: located.source }, resultSummary: 'InsightCli located' }
       })
     },
-  }))
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
 
   /** Run one InsightCli command and turn its outcome into a tool result or a classified failure. */
   async function runInsight(
@@ -3837,7 +3865,12 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
       exitCode: outcome.exitCode,
       ...(outcome.json === undefined ? {} : { json: outcome.json }),
       ...(outcome.parseError === undefined ? {} : { parseError: outcome.parseError }),
-      ...(outcome.ok ? {} : { stdout: outcome.stdout, stderr: outcome.stderr }),
+      // Engine log lines can share stdout; keep a bounded tail for diagnosis
+      // without copying a whole 32 MB dump into the record.
+      ...(outcome.stderr.trim() === '' ? {} : { stderr: outcome.stderr.trim().slice(0, 4000) }),
+      ...(outcome.json !== undefined || outcome.stdout.trim() === ''
+        ? {}
+        : { stdoutPreview: outcome.stdout.slice(0, 4000) }),
     }
     if (!outcome.ok) {
       const detail = (outcome.stderr.trim() !== '' ? outcome.stderr : outcome.stdout).trim().slice(0, 600)
@@ -3865,14 +3898,17 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     async execute(args, exec) {
       const trace = requiredString(args.trace, 'trace')
       const action = typeof args.action === 'string' && args.action !== '' ? args.action : 'summary'
-      if (action !== 'summary' && action !== 'channels') throw new KitError('unreal/invalid-argument', `"${action}" is not an info action. Use "summary" or "channels".`)
+      const infoActions = ['summary', 'channels', 'capabilities']
+      if (!infoActions.includes(action)) {
+        throw new KitError('unreal/invalid-argument', `"${action}" is not an info action. Use one of: ${infoActions.join(', ')}.`)
+      }
       const executable = typeof args.executable === 'string' ? args.executable : undefined
       return await audited(deps, exec, { tool: 'unreal_insight_info', params: { trace, action } }, async () => {
         const value = await runInsight(deps, exec.signal, trace, ['info', action], executable)
         return { value, resultSummary: `info ${action}` }
       })
     },
-  }))
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
 
   ctx.tools.register(defineTool({
     name: 'unreal_insight_frames',
@@ -3910,7 +3946,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         return { value, resultSummary: `frames ${action}` }
       })
     },
-  }))
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
 
   ctx.tools.register(defineTool({
     name: 'unreal_insight_query',
@@ -3937,7 +3973,57 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         return { value, resultSummary: commandArgs.join(' ') }
       })
     },
-  }))
+  }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
+
+  // ----- InsightCli command groups (one tool per documented group) -----
+  //
+  // The generic query tool can run anything, but a per-group tool makes the
+  // action list discoverable and keeps the shared options uniform. The catalog
+  // in insight.ts is the single source of truth for groups, actions and options.
+  const insightNumericOptions = new Set<InsightOptionName>(['limit', 'frameIndex', 'timeStart', 'timeEnd', 'window', 't1', 't2', 'depth', 'top'])
+  for (const spec of INSIGHT_GROUP_SPECS) {
+    if (spec.group === 'info' || spec.group === 'frames') continue
+    const toolName = `unreal_insight_${spec.group.replace(/-/gu, '_')}`
+    const optionParameters: Record<string, { type: 'integer' | 'string'; description: string }> = {}
+    for (const option of spec.options) {
+      optionParameters[option] = {
+        type: insightNumericOptions.has(option) ? 'integer' : 'string',
+        description: `CLI option ${INSIGHT_OPTION_FLAGS[option]} (optional).`,
+      }
+    }
+    ctx.tools.register(defineTool({
+      name: toolName,
+      description: `InsightCli ${spec.group}: ${spec.summary}. action is one of ${spec.actions.join(', ')}. Returns the CLI JSON envelope as json.`,
+      parameters: {
+        trace: { type: 'string', required: true, description: 'Absolute .utrace/.trace path.' },
+        action: { type: 'string', required: true, enum: spec.actions, description: `One of: ${spec.actions.join(', ')}.` },
+        executable: { type: 'string', description: 'Absolute executable path override.' },
+        ...optionParameters,
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true, properties: {} },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value.json ?? value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const trace = requiredString(args.trace, 'trace')
+        const action = requiredString(args.action, 'action')
+        if (!spec.actions.includes(action)) {
+          throw new KitError('unreal/invalid-argument', `"${action}" is not a ${spec.group} action. Use one of: ${spec.actions.join(', ')}.`)
+        }
+        const values: Partial<Record<InsightOptionName, unknown>> = {}
+        const argRecord = args as Record<string, unknown>
+        for (const option of spec.options) values[option] = argRecord[option]
+        const commandArgs = buildInsightGroupArgs(spec.group, action, values)
+        const invalid = validateInsightArgs(commandArgs)
+        if (invalid !== undefined) throw new KitError('unreal/invalid-argument', invalid)
+        const executable = typeof args.executable === 'string' ? args.executable : undefined
+        return await audited(deps, exec, { tool: toolName, params: { trace, action } }, async () => {
+          const value = await runInsight(deps, exec.signal, trace, commandArgs, executable)
+          return { value, resultSummary: `${spec.group} ${action}` }
+        })
+      },
+    }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
+  }
 
   ctx.tools.register(defineTool({
     name: 'unreal_import_texture',

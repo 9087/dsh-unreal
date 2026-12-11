@@ -762,9 +762,9 @@ export async function fetchSnapshot(
 /** One repository entry in the toolchain report. Mirrors `src/toolchain.ts`. */
 export interface ToolchainComponentView {
   /** Stable identity the panel localizes. */
-  readonly id: 'editor-automation' | 'insight-cli'
-  /** UE plugin or external program. */
-  readonly kind: 'ue-plugin' | 'external-program'
+  readonly id: 'editor-automation'
+  /** What kind of thing the item is. */
+  readonly kind: 'ue-plugin'
   /** What the item's status line says. */
   readonly state: 'disconnected' | 'not-installed' | 'unknown' | 'current' | 'update-available' | 'local-changes'
   /** Tracked repository. */
@@ -807,6 +807,40 @@ export interface ToolchainReportView {
   readonly checkedAt: number
   /** One item per tracked repository. */
   readonly components: readonly ToolchainComponentView[]
+  /** Plugins the tracked component depends on, installed next to it. */
+  readonly dependency?: ToolchainDependencyView | undefined
+}
+
+/** One plugin dependency, installed next to the tracked component. */
+export interface ToolchainDependencyView {
+  /** Stable identity the panel localizes. */
+  readonly id: 'insight-core'
+  /** Plugin name. */
+  readonly name: string
+  /** Repository the dependency is installed from. */
+  readonly repoUrl: string
+  /** Tracked branch. */
+  readonly ref: string
+  /** Whether the plugin directory exists. */
+  readonly installed: boolean
+  /** Absolute plugin directory, when it exists. */
+  readonly installPath?: string | undefined
+  /** How the directory is installed, when it exists. */
+  readonly mode?: 'git' | 'junction' | 'copy' | 'missing' | undefined
+  /** Local commit, when the directory is a readable checkout. */
+  readonly localCommit?: string | undefined
+  /** Local branch, when known. */
+  readonly localBranch?: string | undefined
+  /** Whether the checkout uses a sparse working tree (plugin-only files). */
+  readonly sparse?: boolean | undefined
+  /** Repository-relative directories kept by the sparse working tree. */
+  readonly sparsePaths?: readonly string[] | undefined
+  /** Newest commit of the tracked branch, when GitHub answered. */
+  readonly remoteCommit?: string | undefined
+  /** Whether the checkout is behind the tracked branch. */
+  readonly updateAvailable?: boolean | undefined
+  /** The message the update action sends, when an update is available. */
+  readonly prompt?: string | undefined
 }
 
 /** The two branches of one `toolchain` read. */
@@ -816,8 +850,8 @@ export type ToolchainOutcome =
 
 /** Narrow one component; `undefined` when the shape is unusable. */
 function narrowComponent(source: unknown): ToolchainComponentView | undefined {
-  const ids = ['editor-automation', 'insight-cli'] as const
-  const kinds = ['ue-plugin', 'external-program'] as const
+  const ids = ['editor-automation'] as const
+  const kinds = ['ue-plugin'] as const
   const states = ['disconnected', 'not-installed', 'unknown', 'current', 'update-available', 'local-changes'] as const
   const modes = ['git', 'junction', 'copy', 'missing'] as const
   const id = text(source, 'id')
@@ -851,6 +885,44 @@ function narrowComponent(source: unknown): ToolchainComponentView | undefined {
   }
 }
 
+/** Narrow the dependency entry; `undefined` when the shape is unusable. */
+function narrowDependency(source: unknown): ToolchainDependencyView | undefined {
+  if (source === null || source === undefined) return undefined
+  const id = text(source, 'id')
+  const name = text(source, 'name')
+  const repoUrl = text(source, 'repoUrl')
+  const ref = text(source, 'ref')
+  const installed = bool(source, 'installed')
+  if (id !== 'insight-core' || name === undefined || repoUrl === undefined || ref === undefined || installed === undefined) return undefined
+  const mode = text(source, 'mode')
+  const modes = ['git', 'junction', 'copy', 'missing'] as const
+  return {
+    id,
+    name,
+    repoUrl,
+    ref,
+    installed,
+    ...(text(source, 'installPath') === undefined ? {} : { installPath: text(source, 'installPath') }),
+    ...(mode === undefined || !(modes as readonly string[]).includes(mode) ? {} : { mode: mode as NonNullable<ToolchainDependencyView['mode']> }),
+    ...(text(source, 'localCommit') === undefined ? {} : { localCommit: text(source, 'localCommit') }),
+    ...(text(source, 'localBranch') === undefined ? {} : { localBranch: text(source, 'localBranch') }),
+    ...(bool(source, 'sparse') === undefined ? {} : { sparse: bool(source, 'sparse') }),
+    ...(narrowStringArray(field(source, 'sparsePaths')) === undefined
+      ? {}
+      : { sparsePaths: narrowStringArray(field(source, 'sparsePaths')) }),
+    ...(text(source, 'remoteCommit') === undefined ? {} : { remoteCommit: text(source, 'remoteCommit') }),
+    ...(bool(source, 'updateAvailable') === undefined ? {} : { updateAvailable: bool(source, 'updateAvailable') }),
+    ...(text(source, 'prompt') === undefined ? {} : { prompt: text(source, 'prompt') }),
+  }
+}
+
+/** Read an optional array of plain strings. */
+function narrowStringArray(source: unknown): readonly string[] | undefined {
+  if (!Array.isArray(source)) return undefined
+  const values = source.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
+  return values.length === 0 ? undefined : values
+}
+
 /** Narrow the untrusted `toolchain` reply; `undefined` when the shape is unusable. */
 export function narrowToolchainReport(source: unknown): ToolchainReportView | undefined {
   const connected = bool(source, 'connected')
@@ -863,10 +935,13 @@ export function narrowToolchainReport(source: unknown): ToolchainReportView | un
     if (component !== undefined) components.push(component)
   }
   if (components.length === 0) return undefined
+  const rawDependency = field(source, 'dependency')
+  const dependency = narrowDependency(rawDependency)
   return {
     connected,
     checkedAt,
     components,
+    ...(dependency === undefined ? {} : { dependency }),
     ...(text(source, 'projectDir') === undefined ? {} : { projectDir: text(source, 'projectDir') }),
     ...(text(source, 'projectName') === undefined ? {} : { projectName: text(source, 'projectName') }),
     ...(text(source, 'engineVersion') === undefined ? {} : { engineVersion: text(source, 'engineVersion') }),

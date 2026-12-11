@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { AUTOMATION_REF, AUTOMATION_REPO_URL, INSIGHT_REPO_URL, ToolchainProbe, buildInsightPrompt, buildToolchainPrompt, buildUninstallPrompt } from '../src/toolchain.ts'
+import { AUTOMATION_REF, AUTOMATION_REPO_URL, INSIGHT_REPO_URL, ToolchainProbe, buildToolchainPrompt, buildUninstallPrompt } from '../src/toolchain.ts'
 import type { ToolchainComponentStatus, ToolchainProbeDeps } from '../src/toolchain.ts'
 
 const PROJECT_DIR = 'C:/Projects/TestProject'
@@ -249,17 +249,16 @@ describe('ToolchainProbe', () => {
 })
 
 describe('ToolchainProbe.report', () => {
-  it('lists both repositories with a prompt each', async () => {
+  it('lists the plugin and its InsightCore dependency', async () => {
     const probe = new ToolchainProbe({
       getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject', engineVersion: '5.8.2' }),
       isDirectory: async () => false,
       latestCommit: async () => LOCAL_COMMIT,
-      latestInsightCommit: async () => INSIGHT_COMMIT,
     })
     const report = await probe.report()
     assert.equal(report.connected, true)
     assert.equal(report.projectName, 'TestProject')
-    assert.equal(report.components.length, 2)
+    assert.equal(report.components.length, 1)
 
     const plugin = report.components[0]
     assert.ok(plugin !== undefined)
@@ -267,33 +266,34 @@ describe('ToolchainProbe.report', () => {
     assert.equal(plugin.kind, 'ue-plugin')
     assert.equal(plugin.state, 'not-installed')
     assert.ok(plugin.prompt !== undefined)
-    assert.match(plugin.prompt, /请安装 EditorAutomation/u)
+    assert.match(plugin.prompt, /EditorAutomation/u)
+    // The install prompt also asks for the dependency plugin, sparsely cloned.
+    assert.match(plugin.prompt, /InsightCore/u)
+    assert.match(plugin.prompt, /github\.com\/9087\/InsightCli/u)
+    assert.match(plugin.prompt, /--sparse/u)
+    assert.match(plugin.prompt, /sparse-checkout set/u)
 
-    const insight = report.components[1]
-    assert.ok(insight !== undefined)
-    assert.equal(insight.id, 'insight-cli')
-    assert.equal(insight.kind, 'external-program')
-    assert.equal(insight.repoUrl, INSIGHT_REPO_URL)
-    assert.equal(insight.remoteCommit, INSIGHT_COMMIT)
-    assert.equal(insight.state, 'not-installed')
-    assert.ok(insight.prompt !== undefined)
-    assert.match(insight.prompt, /InsightCLI/u)
+    assert.ok(report.dependency !== undefined)
+    assert.equal(report.dependency.id, 'insight-core')
+    assert.equal(report.dependency.name, 'InsightCore')
+    assert.equal(report.dependency.repoUrl, INSIGHT_REPO_URL)
+    assert.equal(report.dependency.installed, false)
   })
 
-  it('detects InsightCLI in the project Program layout', async () => {
-    const insightSource = join(PROJECT_DIR, 'Source', 'Programs', 'InsightCli')
-    const insightBinary = join(PROJECT_DIR, 'Binaries', 'Win64', 'InsightCli.exe')
+  it('reports the InsightCore checkout under <Project>/Plugins', async () => {
+    const dependencyPath = join(PROJECT_DIR, 'Plugins', 'InsightCore')
     const probe = new ToolchainProbe({
       getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
       isDirectory: async target =>
         target === INSTALL_PATH
         || target === join(INSTALL_PATH, '.git')
-        || target === insightSource
-        || target === join(insightSource, '.git'),
+        || target === dependencyPath
+        || target === join(dependencyPath, '.git'),
       linkTarget: async () => undefined,
-      fileExists: async target => target === insightBinary,
       git: async (args, cwd) => {
-        if (cwd === insightSource) {
+        if (cwd === dependencyPath) {
+          if (args[0] === 'config') return 'true\n'
+          if (args[0] === 'sparse-checkout') return 'Programs\nScripts\nSource\n'
           if (args[0] === 'rev-parse' && args[1] === 'HEAD') return INSIGHT_COMMIT
           if (args[0] === 'rev-parse') return 'main\n'
           return ''
@@ -303,38 +303,15 @@ describe('ToolchainProbe.report', () => {
         return ''
       },
       latestCommit: async () => LOCAL_COMMIT,
-      latestInsightCommit: async () => INSIGHT_COMMIT,
     })
     const report = await probe.report()
-    const insight = report.components.find(component => component.id === 'insight-cli')
-    assert.ok(insight !== undefined)
-    assert.equal(insight.state, 'current')
-    assert.equal(insight.mode, 'git')
-    assert.equal(insight.installPath, insightSource)
-    assert.equal(insight.localCommit, INSIGHT_COMMIT)
-  })
-})
-
-describe('buildInsightPrompt', () => {
-  const base: ToolchainComponentStatus = {
-    id: 'insight-cli',
-    kind: 'external-program',
-    state: 'not-installed',
-    repoUrl: INSIGHT_REPO_URL,
-    ref: 'main',
-    dirtyFiles: 0,
-  }
-
-  it('asks for clone/build/install when missing', () => {
-    const prompt = buildInsightPrompt(base)
-    assert.ok(prompt !== undefined)
-    assert.match(prompt, /UE Program/u)
-    assert.match(prompt, /Source[\\/]Programs[\\/]InsightCli/u)
-    assert.match(prompt, /github\.com\/9087\/InsightCli/u)
-  })
-
-  it('has no prompt for states without an action', () => {
-    assert.equal(buildInsightPrompt({ ...base, state: 'current' }), undefined)
+    assert.ok(report.dependency !== undefined)
+    assert.equal(report.dependency.installed, true)
+    assert.equal(report.dependency.installPath, dependencyPath)
+    assert.equal(report.dependency.mode, 'git')
+    assert.equal(report.dependency.localCommit, INSIGHT_COMMIT)
+    assert.equal(report.dependency.sparse, true)
+    assert.deepEqual(report.dependency.sparsePaths, ['Programs', 'Scripts', 'Source'])
   })
 })
 
@@ -367,23 +344,6 @@ describe('buildUninstallPrompt', () => {
     assert.match(prompt, /所有使用该引擎的项目/u)
   })
 
-  it('describes removing InsightCLI without an editor restart', () => {
-    const prompt = buildUninstallPrompt({
-      id: 'insight-cli',
-      kind: 'external-program',
-      state: 'current',
-      repoUrl: INSIGHT_REPO_URL,
-      ref: 'main',
-      mode: 'git',
-      installPath: 'C:/Projects/TestProject/Source/Programs/InsightCli',
-      location: 'project',
-      dirtyFiles: 1,
-    })
-    assert.ok(prompt !== undefined)
-    assert.match(prompt, /卸载 InsightCLI/u)
-    assert.match(prompt, /不需要重启编辑器/u)
-  })
-
   it('has nothing to uninstall before installation', () => {
     assert.equal(buildUninstallPrompt({ ...plugin, state: 'not-installed', mode: 'missing' }), undefined)
   })
@@ -403,7 +363,6 @@ describe('managed scope', () => {
         return ''
       },
       latestCommit: async () => REMOTE_COMMIT,
-      latestInsightCommit: async () => undefined,
     })
     const report = await probe.report()
     const editor = report.components[0]
@@ -425,7 +384,6 @@ describe('managed scope', () => {
         return ''
       },
       latestCommit: async () => REMOTE_COMMIT,
-      latestInsightCommit: async () => undefined,
     })
     const report = await probe.report()
     const editor = report.components[0]
@@ -452,11 +410,47 @@ describe('git-free checkout reading', () => {
       },
       readFile: async target => files.get(target),
       latestCommit: async () => LOCAL_COMMIT,
-      latestInsightCommit: async () => undefined,
     })
     const status = await probe.status()
     assert.equal(status.localCommit, LOCAL_COMMIT)
     assert.equal(status.localBranch, 'main')
     assert.equal(status.state, 'current')
+  })
+})
+
+describe('InsightCore dependency update', () => {
+  it('reports updateAvailable with a sparse-preserving prompt when behind', async () => {
+    const dependencyPath = join(PROJECT_DIR, 'Plugins', 'InsightCore')
+    const newer = 'dddddddd11111111222222223333333344444444'
+    const probe = new ToolchainProbe({
+      getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
+      isDirectory: async target =>
+        target === INSTALL_PATH
+        || target === join(INSTALL_PATH, '.git')
+        || target === dependencyPath
+        || target === join(dependencyPath, '.git'),
+      linkTarget: async () => undefined,
+      git: async (args, cwd) => {
+        if (cwd === dependencyPath) {
+          if (args[0] === 'config') return 'true\n'
+          if (args[0] === 'sparse-checkout') return 'Source\n'
+          if (args[0] === 'rev-parse' && args[1] === 'HEAD') return INSIGHT_COMMIT
+          if (args[0] === 'rev-parse') return 'main\n'
+          return ''
+        }
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD') return LOCAL_COMMIT
+        if (args[0] === 'rev-parse') return 'main\n'
+        return ''
+      },
+      latestCommit: async () => LOCAL_COMMIT,
+      latestInsightCommit: async () => newer,
+    })
+    const report = await probe.report()
+    assert.ok(report.dependency !== undefined)
+    assert.equal(report.dependency.updateAvailable, true)
+    assert.equal(report.dependency.remoteCommit, newer)
+    assert.ok(report.dependency.prompt !== undefined)
+    assert.match(report.dependency.prompt, /sparse/u)
+    assert.match(report.dependency.prompt, /origin\/main/u)
   })
 })

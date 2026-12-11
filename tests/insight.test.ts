@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { InsightCli, INSIGHT_GROUPS, validateInsightArgs } from '../src/insight.ts'
+import { INSIGHT_GROUPS, INSIGHT_GROUP_SPECS, InsightCli, buildInsightGroupArgs, parseInsightOutput, validateInsightArgs } from '../src/insight.ts'
 
 const PROJECT = 'C:/Projects/TestProject'
 const ENGINE = 'C:/Engine'
@@ -97,5 +97,77 @@ describe('InsightCli.run', () => {
     const parsed = await malformed.run(PROJECT_EXE, 'C:/a.utrace', ['info', 'summary'])
     assert.equal(parsed.json, undefined)
     assert.ok(parsed.parseError !== undefined)
+  })
+})
+
+describe('parseInsightOutput', () => {
+  it('parses a pure JSON envelope', () => {
+    assert.deepEqual(parseInsightOutput('{"data":{"frames":3}}').value, { data: { frames: 3 } })
+  })
+
+  it('skips engine log lines printed before a pretty-printed envelope', () => {
+    const mixed = [
+      'LogTraceServices: Warning: [Regions] something odd',
+      'LogAnalysisCache: Display: Closing analysis cache',
+      '{',
+      '',
+      '\t"data": {',
+      '',
+      '\t\t"trace_name": "a.utrace"',
+      '',
+      '\t}',
+      '',
+      '}',
+    ].join('\n')
+    assert.deepEqual(parseInsightOutput(mixed).value, { data: { trace_name: 'a.utrace' } })
+  })
+
+  it('reports empty or log-only output as a parse error', () => {
+    assert.ok(parseInsightOutput('').error !== undefined)
+    assert.ok(parseInsightOutput('LogTraceServices: Warning: only logs').error !== undefined)
+  })
+})
+
+describe('INSIGHT_GROUP_SPECS', () => {
+  it('covers every allowlisted group with at least one action', () => {
+    assert.deepEqual(INSIGHT_GROUP_SPECS.map(spec => spec.group), INSIGHT_GROUPS)
+    for (const spec of INSIGHT_GROUP_SPECS) {
+      assert.ok(spec.actions.length > 0, `${spec.group} has no actions`)
+      assert.ok(spec.summary !== '', `${spec.group} has no summary`)
+    }
+  })
+
+  it('builds one command line with only the provided options', () => {
+    assert.deepEqual(buildInsightGroupArgs('cpu', 'top', { thread: 'GameThread', limit: 10 }), [
+      'cpu',
+      'top',
+      '--limit',
+      '10',
+      '--thread',
+      'GameThread',
+    ])
+    assert.deepEqual(buildInsightGroupArgs('info', 'summary', {}), ['info', 'summary'])
+    assert.deepEqual(buildInsightGroupArgs('memory', 'diff', { t1: 0, t2: 5 }), ['memory', 'diff', '--t1', '0', '--t2', '5'])
+    // Empty and missing values never produce a dangling flag.
+    assert.deepEqual(buildInsightGroupArgs('gc', 'summary', { limit: undefined }), ['gc', 'summary'])
+  })
+})
+
+describe('parseInsightOutput non-finite repair', () => {
+  it('turns inf/-inf/nan into null so a frames envelope parses', () => {
+    const text = [
+      'LogTraceServices: Warning: something',
+      '{',
+      '  "data": {',
+      '    "avg_frame_ms": inf,',
+      '    "min_frame_ms": -inf,',
+      '    "max_frame_ms": nan,',
+      '    "p99": 333.5',
+      '  }',
+      '}',
+    ].join('\n')
+    assert.deepEqual(parseInsightOutput(text).value, {
+      data: { avg_frame_ms: null, min_frame_ms: null, max_frame_ms: null, p99: 333.5 },
+    })
   })
 })

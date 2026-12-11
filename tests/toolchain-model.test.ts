@@ -29,14 +29,12 @@ function component(patch: Partial<ToolchainComponentView> = {}): ToolchainCompon
 const tr = (key: string): string => key
 
 describe('component identity', () => {
-  it('maps both components to their name keys', () => {
-    assert.equal(componentNameKey('editor-automation'), 'toolchain.component.editorAutomation.name')
-    assert.equal(componentNameKey('insight-cli'), 'toolchain.component.insightCli.name')
+  it('maps the tracked component to its name key', () => {
+    assert.equal(componentNameKey(), 'toolchain.component.editorAutomation.name')
   })
 
-  it('maps the two kinds to their badges', () => {
-    assert.equal(kindKey('ue-plugin'), 'toolchain.kind.uePlugin')
-    assert.equal(kindKey('external-program'), 'toolchain.kind.externalProgram')
+  it('maps the plugin kind to its badge', () => {
+    assert.equal(kindKey(), 'toolchain.kind.uePlugin')
   })
 })
 

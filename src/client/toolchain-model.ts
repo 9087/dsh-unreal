@@ -19,15 +19,13 @@ export interface ToolchainAction {
 }
 
 /** Locale key of one component's name. */
-export function componentNameKey(id: ToolchainComponentView['id']): MsgKey {
-  return id === 'editor-automation'
-    ? 'toolchain.component.editorAutomation.name'
-    : 'toolchain.component.insightCli.name'
+export function componentNameKey(): MsgKey {
+  return 'toolchain.component.editorAutomation.name'
 }
 
 /** Locale key of the component kind badge. */
-export function kindKey(kind: ToolchainComponentView['kind']): MsgKey {
-  return kind === 'ue-plugin' ? 'toolchain.kind.uePlugin' : 'toolchain.kind.externalProgram'
+export function kindKey(): MsgKey {
+  return 'toolchain.kind.uePlugin'
 }
 
 /**
