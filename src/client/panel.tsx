@@ -876,6 +876,7 @@ export function UnrealHistoryPanel(props: PanelProps): ReactNode {
               )}
               <ToolchainControl
                 caller={caller}
+                sessionId={sessionId}
                 t={props.t}
                 inputActions={props.inputActions as ToolchainInputActions | undefined}
               />

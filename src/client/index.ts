@@ -15,6 +15,7 @@ import { NS, en, localize, zh } from './locales.ts'
 import type { Translator } from './locales.ts'
 import { attachHistoryDock, createSessionResolver, createUnrealCaller } from './dock.tsx'
 import type { ClientHostContext } from './dock.tsx'
+import { ToolchainCardSeat, attachToolchainCardTitles } from './toolchain-card.tsx'
 import { attachToolViews } from './toolview.tsx'
 
 /** Cordis plugin name, distinct from the host half's. */
@@ -113,6 +114,33 @@ export function apply(ctx: Context): void {
     title: () => localize(translator.current, 'panel.title'),
     guideDescription: () => localize(translator.current, 'panel.guideDescription'),
   })
+  // Delivered toolchain prompts render as the shell's collapsed trigger card.
+  // The shell titles that card from a closed switch on `source.kind`, so an
+  // invisible session-scope seat publishes the chat snapshot and the DOM bridge
+  // retitles our own cards (the same shape dsh-diff-approval uses for comments).
+  try {
+    const looseSlots = host.get('slots') as unknown as
+      | { inject(name: string, callback: () => unknown): void; register(config: Record<string, unknown>, component: unknown): unknown }
+      | undefined
+    if (looseSlots !== undefined) {
+      try {
+        looseSlots.inject('conversation.session.header.utilities', () => looseSlots.register({
+          name: 'conversation.session.header.utilities',
+          id: 'unreal-toolchain-card',
+          order: -3,
+          locale: NS,
+          inject: () => ({}),
+        }, ToolchainCardSeat))
+      } catch {
+        // A host without session-scope seats still delivers the prompt; the card
+        // just keeps the shell's generic title.
+      }
+    }
+    host.effect(() => attachToolchainCardTitles(), 'dsh-unreal: toolchain card titles')
+  } catch (error: unknown) {
+    console.warn('dsh-unreal: toolchain card bridge unavailable', error)
+  }
+
   // The transcript's custom tool views: every tool call in chat draws the same
   // card as the history sidebar. Guarded in its own function so a host without
   // the tool slot keeps the sidebar panel.

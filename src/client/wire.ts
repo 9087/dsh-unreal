@@ -809,6 +809,18 @@ export interface ToolchainReportView {
   readonly components: readonly ToolchainComponentView[]
   /** Plugins the tracked component depends on, installed next to it. */
   readonly dependency?: ToolchainDependencyView | undefined
+  /** The engine plugin Remote Control depends on, which ships with the engine. */
+  readonly remoteControl?: ToolchainRemoteControlView | undefined
+}
+
+/** RemoteControl's enable state (an engine plugin: enabled, never installed). */
+export interface ToolchainRemoteControlView {
+  /** Whether the project enables it. */
+  readonly enabled: boolean
+  /** The project descriptor the check read, when known. */
+  readonly descriptor?: string | undefined
+  /** The message the Enable action sends, when enabling is needed. */
+  readonly prompt?: string | undefined
 }
 
 /** One plugin dependency, installed next to the tracked component. */
@@ -835,6 +847,10 @@ export interface ToolchainDependencyView {
   readonly sparse?: boolean | undefined
   /** Repository-relative directories kept by the sparse working tree. */
   readonly sparsePaths?: readonly string[] | undefined
+  /** Whether the tracked component still requires this dependency. */
+  readonly required?: boolean | undefined
+  /** The message the uninstall action sends, when nothing requires it. */
+  readonly uninstallPrompt?: string | undefined
   /** Newest commit of the tracked branch, when GitHub answered. */
   readonly remoteCommit?: string | undefined
   /** Whether the checkout is behind the tracked branch. */
@@ -875,6 +891,8 @@ function narrowComponent(source: unknown): ToolchainComponentView | undefined {
     ...(mode === undefined || !(modes as readonly string[]).includes(mode) ? {} : { mode: mode as NonNullable<ToolchainComponentView['mode']> }),
     ...(text(source, 'localCommit') === undefined ? {} : { localCommit: text(source, 'localCommit') }),
     ...(text(source, 'localBranch') === undefined ? {} : { localBranch: text(source, 'localBranch') }),
+    ...(bool(source, 'required') === undefined ? {} : { required: bool(source, 'required') }),
+    ...(text(source, 'uninstallPrompt') === undefined ? {} : { uninstallPrompt: text(source, 'uninstallPrompt') }),
     ...(text(source, 'remoteCommit') === undefined ? {} : { remoteCommit: text(source, 'remoteCommit') }),
     ...(text(source, 'uninstallPrompt') === undefined ? {} : { uninstallPrompt: text(source, 'uninstallPrompt') }),
     ...(text(source, 'location') === 'project' || text(source, 'location') === 'engine'
@@ -923,6 +941,18 @@ function narrowStringArray(source: unknown): readonly string[] | undefined {
   return values.length === 0 ? undefined : values
 }
 
+/** Narrow the RemoteControl entry; `undefined` when the shape is unusable. */
+function narrowRemoteControl(source: unknown): ToolchainRemoteControlView | undefined {
+  if (source === null || source === undefined) return undefined
+  const enabled = bool(source, 'enabled')
+  if (enabled === undefined) return undefined
+  return {
+    enabled,
+    ...(text(source, 'descriptor') === undefined ? {} : { descriptor: text(source, 'descriptor') }),
+    ...(text(source, 'prompt') === undefined ? {} : { prompt: text(source, 'prompt') }),
+  }
+}
+
 /** Narrow the untrusted `toolchain` reply; `undefined` when the shape is unusable. */
 export function narrowToolchainReport(source: unknown): ToolchainReportView | undefined {
   const connected = bool(source, 'connected')
@@ -937,11 +967,13 @@ export function narrowToolchainReport(source: unknown): ToolchainReportView | un
   if (components.length === 0) return undefined
   const rawDependency = field(source, 'dependency')
   const dependency = narrowDependency(rawDependency)
+  const remoteControl = narrowRemoteControl(field(source, 'remoteControl'))
   return {
     connected,
     checkedAt,
     components,
     ...(dependency === undefined ? {} : { dependency }),
+    ...(remoteControl === undefined ? {} : { remoteControl }),
     ...(text(source, 'projectDir') === undefined ? {} : { projectDir: text(source, 'projectDir') }),
     ...(text(source, 'projectName') === undefined ? {} : { projectName: text(source, 'projectName') }),
     ...(text(source, 'engineVersion') === undefined ? {} : { engineVersion: text(source, 'engineVersion') }),
@@ -975,4 +1007,29 @@ export async function fetchDataTableRowStruct(
   const reply = await call(caller, 'datatableRowStruct', { dataTable }, signal)
   if (!reply.ok) return undefined
   return text(reply.value, 'rowStructType')
+}
+
+/**
+ * Deliver one toolchain prompt as a host turn-trigger card.
+ *
+ * The host publishes it on the live agent with a `source` marker, so the shell
+ * draws the collapsed trigger card reminders and comments use. When the host
+ * cannot publish it (no live agent, older host), the caller falls back to the
+ * composer.
+ *
+ * @param caller - the host rpc caller.
+ * @param input - the session, prompt and card title.
+ * @param signal - caller cancellation.
+ * @returns whether the host delivered it.
+ */
+export async function deliverToolchainPrompt(
+  caller: RpcCaller,
+  input: { sessionId: string; prompt: string; title: string },
+  signal: AbortSignal,
+): Promise<boolean> {
+  const reply = await call(caller, 'deliverPrompt', input, signal)
+  if (!reply.ok) return false
+  const value = reply.value
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  return (value as Record<string, unknown>)['delivered'] === true
 }

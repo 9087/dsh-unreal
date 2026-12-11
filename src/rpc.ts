@@ -161,6 +161,13 @@ export interface HistoryChannelDeps {
    * (checkbox, enum name, nested struct) for rows written yesterday.
    */
   readonly datatableRowStruct?: ((dataTable: string, signal?: AbortSignal) => Promise<string | undefined>) | undefined
+  /**
+   * Deliver one toolchain prompt as a host turn-trigger card.
+   *
+   * The host publishes it on the live agent with a `source` marker, which the
+   * shell renders as a collapsed trigger card instead of a plain user bubble.
+   */
+  readonly deliverPrompt?: ((input: { sessionId: string; prompt: string; title: string }) => Promise<{ delivered: boolean; reason?: string | undefined }>) | undefined
 }
 
 /** Build one channel failure. */
@@ -400,6 +407,19 @@ export function registerHistoryChannel(ctx: Context, deps: HistoryChannelDeps): 
           if (deps.toolchain === undefined) return rpcError('Toolchain detection is unavailable.')
           try {
             return { ok: true, value: await deps.toolchain.report(signal) }
+          } catch (error: unknown) {
+            return rpcError(error instanceof Error ? error.message : String(error))
+          }
+        }
+        case 'deliverPrompt': {
+          const sessionId = stringField(payload, 'sessionId')
+          const prompt = stringField(payload, 'prompt')
+          if (sessionId === undefined || prompt === undefined) return rpcError('sessionId and prompt are required.')
+          if (deps.deliverPrompt === undefined) return rpcError('Prompt delivery is unavailable.')
+          const title = stringField(payload, 'title') ?? 'Toolchain'
+          try {
+            const result = await deps.deliverPrompt({ sessionId, prompt, title })
+            return { ok: true, value: result }
           } catch (error: unknown) {
             return rpcError(error instanceof Error ? error.message : String(error))
           }

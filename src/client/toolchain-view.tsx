@@ -29,8 +29,25 @@ import {
   shortCommit,
   statusLabel,
 } from './toolchain-model.ts'
-import { fetchToolchain } from './wire.ts'
-import type { RpcCaller, ToolchainDependencyView, ToolchainReportView } from './wire.ts'
+import { deliverToolchainPrompt, fetchToolchain } from './wire.ts'
+import type { RpcCaller, ToolchainDependencyView, ToolchainRemoteControlView, ToolchainReportView } from './wire.ts'
+
+/**
+ * Shape one host prompt like a review comment: the first line stays the request
+ * and the remaining instructions become a Markdown blockquote, which the
+ * transcript renders as the same compact quote preview comments use.
+ *
+ * @param prompt - the host-prepared prompt.
+ * @returns the draft text for the composer.
+ */
+function commentDraft(prompt: string): string {
+  const lines = prompt.split(/\r?\n/u)
+  const first = (lines.shift() ?? prompt).trim()
+  const body = lines.filter(line => line.trim() !== '')
+  if (body.length === 0) return first
+  const quoted = body.map(line => (line.trim() === '' ? '>' : `> ${line.replace(/^>\s?/u, '')}`))
+  return `${first}\n\n${quoted.join('\n')}`
+}
 
 /** How often the control re-reads the report (for the "update available" dot). */
 const POLL_MS = 30_000
@@ -47,6 +64,8 @@ export interface ToolchainInputActions {
 export interface ToolchainStripProps {
   /** The plugin's channel caller. */
   readonly caller?: RpcCaller | undefined
+  /** The shown session, so a prompt can be delivered as a trigger card. */
+  readonly sessionId?: string | undefined
   /** The framework's translator for this plugin's locale namespace. */
   readonly t?: Translator | undefined
   /** Session-scope composer actions, when the seat supplies them. */
@@ -117,27 +136,42 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
 
   const send = useCallback((prompt: string): void => {
     const actions = props.inputActions
-    if (actions === undefined) {
-      setNotice(tr('toolchain.sendFailed'))
+    const fallback = (): void => {
+      if (actions === undefined) {
+        setNotice(tr('toolchain.sendFailed'))
+        return
+      }
+      try {
+        actions.setDraft(commentDraft(prompt))
+        // One turn later: the draft write is the composer's own state and the
+        // submission reads it back on its next frame.
+        window.setTimeout(() => {
+          try {
+            actions.submit()
+            setPending(undefined)
+          } catch {
+            setNotice(tr('toolchain.sendFailed'))
+          }
+        }, 0)
+      } catch {
+        setNotice(tr('toolchain.sendFailed'))
+      }
+    }
+    const caller = callerRef.current
+    // Prefer the host's turn-trigger card (the collapsed card reminders and
+    // review comments use); only fall back to the composer when the host cannot
+    // publish it.
+    if (caller !== undefined && typeof props.sessionId === 'string' && props.sessionId !== '') {
+      const action = ((prompt.split(/\r?\n/u)[0] ?? '').replace(/^\[dsh-unreal\]\s*/u, '').trim()) || 'Toolchain'
+      const title = `工具链 · ${action}`
+      void deliverToolchainPrompt(caller, { sessionId: props.sessionId, prompt, title }, new AbortController().signal)
+        .then(delivered => { if (!delivered) fallback() })
+        .catch(() => { fallback() })
+      setPending(undefined)
       return
     }
-    try {
-      actions.setDraft(prompt)
-      // One turn later: the draft write is the composer's own state and the
-      // submission reads it back on its next frame.
-      window.setTimeout(() => {
-        try {
-          actions.submit()
-          setNotice(tr('toolchain.sent'))
-          setPending(undefined)
-        } catch {
-          setNotice(tr('toolchain.sendFailed'))
-        }
-      }, 0)
-    } catch {
-      setNotice(tr('toolchain.sendFailed'))
-    }
-  }, [props.inputActions, tr])
+    fallback()
+  }, [props.inputActions, props.sessionId, tr])
 
   // Grey while reading, amber when the check failed or no editor answered,
   // blue when the toolchain has something to do, green when everything is
@@ -230,7 +264,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                             type="button"
                             className={`${css.toolchainAction} ${css.toolchainActionDanger}`}
                             data-unreal-toolchain-uninstall
-                            onClick={() => { setNotice(undefined); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.uninstallPrompt ?? '' }) }}
+                            onClick={() => { setNotice(undefined); setOpen(false); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.uninstallPrompt ?? '' }) }}
                           >
                             {tr('toolchain.action.uninstall')}
                           </button>
@@ -240,7 +274,7 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                             type="button"
                             className={css.toolchainAction}
                             disabled={action.needsPrompt && (component.prompt === undefined || component.prompt === '')}
-                            onClick={() => { setNotice(undefined); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.prompt ?? '' }) }}
+                            onClick={() => { setNotice(undefined); setOpen(false); setPending({ id: component.id, title: tr(componentNameKey()), prompt: component.prompt ?? '' }) }}
                           >
                             {tr(action.label)}
                           </button>
@@ -288,7 +322,24 @@ export function ToolchainControl(props: ToolchainStripProps): ReactNode {
                     tr={tr}
                     onUpdate={prompt => {
                       setNotice(undefined)
+                      setOpen(false)
                       setPending({ id: state.report.dependency?.id ?? 'insight-core', title: state.report.dependency?.name ?? 'InsightCore', prompt })
+                    }}
+                    onUninstall={prompt => {
+                      setNotice(undefined)
+                      setOpen(false)
+                      setPending({ id: state.report.dependency?.id ?? 'insight-core', title: state.report.dependency?.name ?? 'InsightCore', prompt })
+                    }}
+                  />
+                )}
+                {state.report.connected && state.report.remoteControl !== undefined && (
+                  <RemoteControlItem
+                    status={state.report.remoteControl}
+                    tr={tr}
+                    onEnable={prompt => {
+                      setNotice(undefined)
+                      setOpen(false)
+                      setPending({ id: 'remote-control', title: tr('toolchain.remoteControl.title'), prompt })
                     }}
                   />
                 )}
@@ -349,10 +400,12 @@ interface DependencyItemProps {
   readonly tr: (key: MsgKey) => string
   /** Ask the agent to update the dependency. */
   readonly onUpdate: (prompt: string) => void
+  /** Ask the agent to remove the dependency, when nothing requires it. */
+  readonly onUninstall: (prompt: string) => void
 }
 
 /** The InsightCore dependency: reported, never managed on its own. */
-function DependencyItem({ dependency, tr, onUpdate }: DependencyItemProps): ReactNode {
+function DependencyItem({ dependency, tr, onUpdate, onUninstall }: DependencyItemProps): ReactNode {
   const present = dependency.installed
   return (
     <div className={css.toolchainDialogItem} data-unreal-toolchain-dependency={dependency.id}>
@@ -378,6 +431,16 @@ function DependencyItem({ dependency, tr, onUpdate }: DependencyItemProps): Reac
                 : tr('toolchain.dependency.installed')))            : tr('toolchain.dependency.missing')}
         </span>
         <span className={css.toolchainSpacer} />
+        {dependency.uninstallPrompt !== undefined && (
+          <button
+            type="button"
+            className={`${css.toolchainAction} ${css.toolchainActionDanger}`}
+            data-unreal-toolchain-dependency-uninstall
+            onClick={() => { onUninstall(dependency.uninstallPrompt ?? '') }}
+          >
+            {tr('toolchain.action.uninstall')}
+          </button>
+        )}
         {dependency.updateAvailable === true && dependency.prompt !== undefined && (
           <button
             type="button"
@@ -412,6 +475,50 @@ function DependencyItem({ dependency, tr, onUpdate }: DependencyItemProps): Reac
                 : tr('toolchain.sparse.no')}
             </dd>
           </>)}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+/** Props of the RemoteControl row. */
+interface RemoteControlItemProps {
+  /** The enable state the host reported. */
+  readonly status: ToolchainRemoteControlView
+  /** Translator. */
+  readonly tr: (key: MsgKey) => string
+  /** Ask the agent to enable the plugin. */
+  readonly onEnable: (prompt: string) => void
+}
+
+/** RemoteControl: an engine plugin, so it is enabled rather than installed. */
+function RemoteControlItem({ status, tr, onEnable }: RemoteControlItemProps): ReactNode {
+  const enabled = status.enabled
+  return (
+    <div className={css.toolchainDialogItem} data-unreal-toolchain-remote-control={enabled ? 'enabled' : 'disabled'}>
+      <div className={css.toolchainItemHead}>
+        <span className={css.toolchainDot} data-state={enabled ? 'current' : 'update-available'} />
+        <span className={css.toolchainItemName}>{tr('toolchain.remoteControl.title')}</span>
+        <span className={css.toolchainKind}>{tr('toolchain.dependency.plugin')}</span>
+        <span className={css.toolchainItemStatus}>
+          {enabled ? tr('toolchain.remoteControl.enabled') : tr('toolchain.remoteControl.disabled')}
+        </span>
+        <span className={css.toolchainSpacer} />
+        {!enabled && status.prompt !== undefined && (
+          <button
+            type="button"
+            className={css.toolchainAction}
+            data-unreal-toolchain-enable
+            onClick={() => { onEnable(status.prompt ?? '') }}
+          >
+            {tr('toolchain.action.enable')}
+          </button>
+        )}
+      </div>
+      {status.descriptor !== undefined && (
+        <dl className={css.toolchainInlineFacts}>
+          <dt>{tr('toolchain.field.descriptor')}</dt>
+          <dd className={css.mono}>{status.descriptor}</dd>
         </dl>
       )}
     </div>

@@ -454,3 +454,38 @@ describe('InsightCore dependency update', () => {
     assert.match(report.dependency.prompt, /origin\/main/u)
   })
 })
+
+describe('RemoteControl enable state', () => {
+  const descriptor = join(PROJECT_DIR, 'TestProject.uproject')
+
+  const probeWithDescriptor = (content: string): ToolchainProbe => new ToolchainProbe({
+    getEditorInfo: async () => ({ projectDir: PROJECT_DIR, projectName: 'TestProject' }),
+    isDirectory: async target => target === INSTALL_PATH || target === join(INSTALL_PATH, '.git'),
+    linkTarget: async () => undefined,
+    git: async args => {
+      if (args[0] === 'rev-parse' && args[1] === 'HEAD') return LOCAL_COMMIT
+      if (args[0] === 'rev-parse') return 'main\n'
+      return ''
+    },
+    latestCommit: async () => LOCAL_COMMIT,
+    readFile: async target => (target === descriptor ? content : undefined),
+  })
+
+  it('reports an enabled plugin as enabled', async () => {
+    const report = await probeWithDescriptor(JSON.stringify({
+      Plugins: [{ Name: 'RemoteControl', Enabled: true }],
+    })).report()
+    assert.equal(report.remoteControl?.enabled, true)
+    assert.equal(report.remoteControl?.prompt, undefined)
+  })
+
+  it('offers an enable prompt when the descriptor omits it', async () => {
+    const report = await probeWithDescriptor(JSON.stringify({
+      Plugins: [{ Name: 'ModelingToolsEditorMode', Enabled: true }],
+    })).report()
+    assert.equal(report.remoteControl?.enabled, false)
+    assert.ok(report.remoteControl?.prompt !== undefined)
+    assert.match(report.remoteControl.prompt, /RemoteControl/u)
+    assert.match(report.remoteControl.prompt, /TestProject\.uproject/u)
+  })
+})

@@ -85,6 +85,10 @@ export interface ToolchainDependencyStatus {
   readonly sparsePaths?: readonly string[] | undefined
   /** Newest commit of the tracked branch, when GitHub answered. */
   readonly remoteCommit?: string | undefined
+  /** Whether the tracked component still requires this dependency. */
+  readonly required?: boolean | undefined
+  /** The message the uninstall action sends, when nothing requires it. */
+  readonly uninstallPrompt?: string | undefined
   /** Whether the checkout is behind the tracked branch. */
   readonly updateAvailable?: boolean | undefined
   /** The message the update action sends, when an update is available. */
@@ -141,6 +145,23 @@ export interface ToolchainReport {
   readonly components: readonly ToolchainComponentStatus[]
   /** Plugins the tracked component depends on, installed next to it. */
   readonly dependency?: ToolchainDependencyStatus | undefined
+  /** The engine plugin Remote Control depends on, which ships with the engine. */
+  readonly remoteControl?: ToolchainRemoteControlStatus | undefined
+}
+
+/**
+ * RemoteControl's enable state.
+ *
+ * The plugin ships with the engine, so there is nothing to install: the only
+ * action is enabling it in the project descriptor.
+ */
+export interface ToolchainRemoteControlStatus {
+  /** Whether the project enables it. */
+  readonly enabled: boolean
+  /** The project descriptor the check read, when the project is known. */
+  readonly descriptor?: string | undefined
+  /** The message the Enable action sends, when enabling is needed. */
+  readonly prompt?: string | undefined
 }
 
 /** How the plugin is installed in the project. */
@@ -344,7 +365,18 @@ export class ToolchainProbe {
       ...(editor.managed === false ? {} : { uninstallPrompt: buildUninstallPrompt(editorComponent) }),
     }
     const insightRemote = await this.latestInsightCommit(signal)
-    const dependency = await this.probeDependency(editor.projectDir, insightRemote)
+    const probedDependency = await this.probeDependency(editor.projectDir, insightRemote)
+    // The dependency is only removable while nothing requires it: with the
+    // plugin installed (project or engine), removing it would break the plugin.
+    const dependencyRequired = editor.state !== 'not-installed'
+    const dependency: ToolchainDependencyStatus = {
+      ...probedDependency,
+      required: dependencyRequired,
+      ...(probedDependency.installed && !dependencyRequired
+        ? { uninstallPrompt: buildDependencyUninstallPrompt(probedDependency) }
+        : {}),
+    }
+    const remoteControl = await this.probeRemoteControl(editor.projectDir, editor.projectName)
     return {
       connected: editor.connected,
       ...(editor.projectDir === undefined ? {} : { projectDir: editor.projectDir }),
@@ -353,7 +385,46 @@ export class ToolchainProbe {
       checkedAt: editor.checkedAt,
       components: [editorWithUninstall],
       dependency,
+      remoteControl,
     }
+  }
+
+  /**
+   * Read the project descriptor and report whether RemoteControl is enabled.
+   *
+   * RemoteControl is an engine plugin, so "installing" it would be misleading:
+   * the project only has to list it in `Plugins`.
+   */
+  private async probeRemoteControl(projectDir: string | undefined, projectName: string | undefined): Promise<ToolchainRemoteControlStatus> {
+    if (projectDir === undefined || projectDir === '') return { enabled: false }
+    const name = projectName !== undefined && projectName !== ''
+      ? projectName
+      : projectDir.replace(/[\\/]+$/u, '').split(/[\\/]/u).pop() ?? ''
+    if (name === '') return { enabled: false }
+    const descriptor = join(projectDir, `${name}.uproject`)
+    const raw = await this.readTextFile(descriptor)
+    if (raw === undefined) return { enabled: false, descriptor }
+    let enabled = false
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const plugins = (parsed as Record<string, unknown>)['Plugins']
+        if (Array.isArray(plugins)) {
+          for (const entry of plugins) {
+            if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+            const record = entry as Record<string, unknown>
+            const pluginName = record['Name']
+            if (typeof pluginName !== 'string' || pluginName.toLowerCase() !== 'remotecontrol') continue
+            enabled = record['Enabled'] !== false
+            break
+          }
+        }
+      }
+    } catch {
+      return { enabled: false, descriptor }
+    }
+    if (enabled) return { enabled: true, descriptor }
+    return { enabled: false, descriptor, prompt: buildRemoteControlPrompt(descriptor) }
   }
 
   /** Newest InsightCore commit, cached like the plugin's. */
@@ -769,6 +840,38 @@ export async function fetchLatestInsightCommit(signal?: AbortSignal): Promise<st
 }
 
 /**
+ * The message the RemoteControl Enable button sends.
+ *
+ * @param descriptor - the project descriptor that must list the plugin.
+ * @returns the prompt.
+ */
+export function buildRemoteControlPrompt(descriptor: string): string {
+  return [
+    '[dsh-unreal] 请启用 RemoteControl 插件（引擎自带，不需要安装/克隆）。',
+    `- 项目描述文件：${descriptor}`,
+    '- EditorAutomation 通过 Remote Control 暴露接口，未启用时 dsh-unreal 的工具全部不可用。',
+    '步骤：1) 备份 uproject；2) 在 "Plugins" 数组里加入 {"Name": "RemoteControl", "Enabled": true}（已存在但 Enabled 为 false 时改成 true）；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
+  ].join('\n')
+}
+
+/**
+ * The message the dependency's Uninstall button sends (only offered when the
+ * tracked plugin is not installed, so nothing requires the dependency).
+ *
+ * @param dependency - the installed dependency.
+ * @returns the prompt, or `undefined` when the directory is unknown.
+ */
+export function buildDependencyUninstallPrompt(dependency: ToolchainDependencyStatus): string | undefined {
+  if (dependency.installPath === undefined) return undefined
+  return [
+    '[dsh-unreal] 请卸载依赖插件 InsightCore（当前没有插件依赖它）。',
+    `- 插件目录：${dependency.installPath}（项目级，只影响当前 uproject）`,
+    `- 安装方式：${dependency.mode ?? '未知'}${dependency.sparse === true ? '，sparse checkout' : ''}`,
+    '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) 关闭编辑器；3) 把目录改名成备份（不要直接永久删除），sparse checkout 只删工作区目录本体；4) 重新打开编辑器并确认工具链面板不再显示该依赖。每步告诉我结果。',
+  ].join('\n')
+}
+
+/**
  * The message the dependency item's Update button sends.
  *
  * The dependency is a sparse checkout, so the update keeps the sparse working
@@ -813,7 +916,7 @@ export function buildToolchainPrompt(status: ToolchainStatus): string | undefine
       '  依赖请用**稀疏检出**安装（仓库里还有 CLI 源码和 78MB 测试 trace，插件不需要）：',
       `  git clone --depth 1 --filter=blob:none --sparse ${INSIGHT_REPO_URL} "${join(status.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)}"`,
       `  git -C "${join(status.projectDir, 'Plugins', INSIGHT_CORE_DIR_NAME)}" sparse-checkout set Source`,
-      '步骤：1) 先按上面命令稀疏安装依赖插件 InsightCore（EditorAutomation 依赖它，缺失会加载失败）；2) 把 EditorAutomation 仓库 clone 到目标目录（保持是 git checkout，不要只拷文件）；3) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；4) 用 UBT 编译 <项目>Editor Win64 Development -Project=<uproject>；5) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
+      '步骤：1) 先按上面命令稀疏安装依赖插件 InsightCore（EditorAutomation 依赖它，缺失会加载失败）；2) 把 EditorAutomation 仓库 clone 到目标目录（保持是 git checkout，不要只拷文件）；3) 在 <uproject> 的 Plugins 数组里加上 {"Name": "EditorAutomation", "Enabled": true}，并确认 "RemoteControl" 也在列表里且 Enabled 不为 false（改之前先备份 uproject），否则编辑器/构建会报 Unable to find plugin 或工具全部不可用；4) 关闭编辑器（先 get_dirty_assets / is_pie_running 确认安全）；5) 用 UBT 编译 <项目>Editor Win64 Development -Project=<uproject>；6) 重新打开编辑器并用 unreal_ping 验证。每步告诉我结果。',
     ].join('\n')
   }
   if (status.state === 'unknown' && status.mode === 'copy') {
@@ -876,6 +979,6 @@ export function buildUninstallPrompt(component: ToolchainComponentStatus): strin
     '[dsh-unreal] 请卸载 EditorAutomation 插件。',
     `- 插件目录：${component.installPath ?? '未知'}${scope}`,
     `- 安装方式：${component.mode ?? '未知'}；${dirty}`,
-    '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) junction 只删链接本身，不要删目标；git 检出先备份或提交本地修改；3) 关闭编辑器后把目录改名成备份（不要直接永久删除），必要时再清理；4) 询问用户是否同时移除依赖插件 InsightCore（<Project>/Plugins/InsightCore），默认只在用户同意时移除；5) 重新编译项目/引擎；6) 重新打开编辑器，确认插件已缺失、工具调用会失败，并把结果告诉我。',
+    '步骤：1) 先 get_dirty_assets / is_pie_running 确认可以关闭编辑器；2) junction 只删链接本身，不要删目标；git 检出先备份或提交本地修改；3) 关闭编辑器后把目录改名成备份（不要直接永久删除），必要时再清理；4) 询问用户是否同时移除依赖插件 InsightCore（<Project>/Plugins/InsightCore），默认只在用户同意时移除；5) 从 <uproject> 的 Plugins 数组里移除 EditorAutomation 条目（改之前先备份 uproject），否则构建/启动会报 Unable to find plugin；6) 重新编译项目/引擎；7) 重新打开编辑器，确认插件已缺失、工具调用会失败，并把结果告诉我。',
   ].join('\n')
 }

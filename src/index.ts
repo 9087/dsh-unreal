@@ -18,6 +18,8 @@ import { EditorAutomationClient } from './kit/client.ts'
 import { ReflectionService } from './kit/reflection.ts'
 import { InsightCli } from './insight.ts'
 import { EditorAutomationRequirement } from './requirements.ts'
+import { randomUUID } from 'node:crypto'
+
 import { lastSegment, isAbsolutePath, trimTrailingSeparators } from './paths.ts'
 import { registerHistoryChannel } from './rpc.ts'
 import { SchemaCache } from './schema-cache.ts'
@@ -181,12 +183,65 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /** The host services the toolchain delivery needs, read lazily and defensively. */
+  interface HostAgentLike {
+    readonly session?: unknown
+    readonly followup?: (message: {
+      readonly id: string
+      readonly role: 'user'
+      readonly content: Array<{ readonly type: 'text'; readonly text: string }>
+      readonly source: Record<string, unknown>
+    }) => void
+  }
+  interface HostSessionControllerLike {
+    readonly resolveAgent?: (sessionId: string) => Promise<{ readonly agent?: HostAgentLike; readonly error?: unknown } | undefined>
+  }
+  interface HostSessionsLike {
+    readonly flush?: (session: unknown) => Promise<void> | void
+  }
+
+  /**
+   * Deliver one toolchain prompt through the host's wake-up seam, the one the
+   * shell draws turn-trigger cards for (scheduled reminders do the same).
+   */
+  const deliverPrompt = async (input: { sessionId: string; prompt: string; title: string }): Promise<{ delivered: boolean; reason?: string }> => {
+    const getService = (name: string): unknown => {
+      const context = ctx as unknown as { get?: (service: string) => unknown }
+      return context.get?.(name)
+    }
+    const controller = getService('sessionController') as HostSessionControllerLike | undefined
+    if (controller?.resolveAgent === undefined) return { delivered: false, reason: 'no-session-controller' }
+    const resolved = await controller.resolveAgent(input.sessionId).catch(() => undefined)
+    const agent = resolved?.agent
+    if (agent?.followup === undefined) return { delivered: false, reason: 'no-agent' }
+    try {
+      agent.followup({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: input.prompt }],
+        source: { kind: 'toolchain', title: input.title },
+      })
+    } catch {
+      return { delivered: false, reason: 'followup-failed' }
+    }
+    const sessions = getService('sessions') as HostSessionsLike | undefined
+    if (sessions?.flush !== undefined && agent.session !== undefined) {
+      try {
+        await sessions.flush(agent.session)
+      } catch {
+        // The message is published even when the flush fails.
+      }
+    }
+    return { delivered: true }
+  }
+
   registerHistoryChannel(ctx, {
     store,
     config: resolved,
     now: () => Date.now(),
     reflection,
     datatableRowStruct,
+    deliverPrompt,
     localizeTexts: (keys, culture, signal) => translations.texts(keys, culture, signal),
     // The panel polls every 4 s; identity is cached for ~10 s so the poll is
     // not an RC round trip, while a restarted editor's new PID still appears
