@@ -46,7 +46,7 @@ import type {
   KitBatchCallResult,
   KitCallFunctionResult,
 } from './kit/types.ts'
-import { INSIGHT_GROUP_SPECS, INSIGHT_GROUPS, INSIGHT_OPTION_FLAGS, buildInsightGroupArgs, validateInsightArgs } from './insight.ts'
+import { INSIGHT_GROUP_SPECS, INSIGHT_GROUPS, INSIGHT_OPTION_FLAGS, buildInsightGroupArgs, parseInsightOutput, validateInsightArgs } from './insight.ts'
 import type { InsightOptionName } from './insight.ts'
 import type { InsightCli } from './insight.ts'
 import { newScreenshotPath, pngSize } from './screenshots.ts'
@@ -3852,6 +3852,52 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     commandArgs: readonly string[],
     executable: string | undefined,
   ): Promise<Record<string, JsonValue>> {
+    // Prefer the editor: EditorAutomation now hosts the same analysis through
+    // the InsightCore module, so no console executable or engine-version match
+    // is needed. The CLI remains the fallback for older plugin builds.
+    if (executable === undefined && commandArgs.length >= 2) {
+      const [group, action, ...rest] = commandArgs
+      try {
+        const result = await invokeEditorAutomation(
+          deps,
+          signal,
+          '/Script/EditorAutomation.Default__EditorAutomationInsightLibrary',
+          'RunInsightCommand',
+          { TracePath: trace, Group: group, Action: action, ArgsJson: JSON.stringify(rest) },
+        )
+        // A CommandLine out parameter arrives either as its text or, when the
+        // dispatcher already parsed the nested JSON, as the parsed value.
+        const payload = result.payload
+        if (payload !== undefined && payload !== null) {
+          const parsed = typeof payload === 'string' ? parseInsightOutput(payload) : { value: payload }
+          const failed = parsed.value === undefined && parsed.error !== undefined
+          return toJson({
+            source: 'editor',
+            trace,
+            args: commandArgs,
+            ok: !failed,
+            exitCode: failed ? 1 : 0,
+            ...(parsed.value === undefined ? {} : { json: parsed.value }),
+            ...(!failed ? {} : { parseError: parsed.error }),
+          }) as Record<string, JsonValue>
+        }
+      } catch (error: unknown) {
+        // A missing editor is not "older plugin": analysis runs inside the
+        // editor now, so say that instead of falling through to a missing-CLI
+        // message that has nothing to do with the problem.
+        if (error instanceof KitError && error.code === 'rc/unreachable') {
+          throw new KitError(
+            'rc/unreachable',
+            'Insight analysis runs inside the connected editor (EditorAutomation + InsightCore), but no editor answered.',
+            {
+              hint: 'Start the connected Unreal editor, then retry. Pass executable only when running the standalone CLI outside the editor.',
+              detail: error.message,
+            },
+          )
+        }
+        // Any other failure means an older plugin: fall through to the executable.
+      }
+    }
     if (deps.insight === undefined) {
       throw new KitError('unreal/insight-unavailable', 'InsightCli support is not composed into this host.')
     }
