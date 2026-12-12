@@ -1309,3 +1309,73 @@ export function CustomCardBody(props: {
     </div>
   )
 }
+
+/**
+ * Every insight tool renders the same compact card: its parameters and the
+ * command's JSON text. The generic reflection Details view is far too heavy for
+ * a trace query whose whole payload is already JSON.
+ */
+const INSIGHT_TOOLS = [
+  'unreal_insight_status',
+  'unreal_insight_info',
+  'unreal_insight_frames',
+  'unreal_insight_query',
+  'unreal_insight_cpu',
+  'unreal_insight_gpu',
+  'unreal_insight_rhi',
+  'unreal_insight_slate',
+  'unreal_insight_anim',
+  'unreal_insight_io',
+  'unreal_insight_net',
+  'unreal_insight_niagara',
+  'unreal_insight_physics',
+  'unreal_insight_shaders',
+  'unreal_insight_threads',
+  'unreal_insight_tasks',
+  'unreal_insight_symbols',
+  'unreal_insight_counters',
+  'unreal_insight_memory',
+  'unreal_insight_marks',
+  'unreal_insight_loadtime',
+  'unreal_insight_gc',
+]
+
+/** The JSON an insight record carries: the parsed `json` field, else the result. */
+function insightJsonText(operation: OperationView): string | undefined {
+  const result = isRecordValue(operation.result) ? operation.result : undefined
+  const json = result !== undefined && result['json'] !== undefined ? result['json'] : result
+  if (json === undefined) return undefined
+  return typeof json === 'string' ? json : JSON.stringify(json, null, 2)
+}
+
+/** The scalar parameters an insight record carried, as key->text rows. */
+function insightParamRows(operation: OperationView): { label: string; value: string }[] {
+  const params = isRecordValue(operation.params) ? operation.params : undefined
+  if (params === undefined) return []
+  return Object.entries(params)
+    .filter(([, value]) => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    .map(([label, value]) => ({ label, value: String(value) }))
+}
+
+for (const tool of INSIGHT_TOOLS) {
+  registerCardCustomization(tool, {
+    render: ({ operation, components }) => {
+      const rows = insightParamRows(operation)
+      const jsonText = insightJsonText(operation)
+      return (
+        <>
+          {rows.length > 0 && (
+            <div className={css.detailSection}>
+              <components.KeyValueRows rows={rows} />
+            </div>
+          )}
+          {jsonText !== undefined && (
+            <div className={css.detailSection}>
+              <pre className={css.payload}>{jsonText}</pre>
+            </div>
+          )}
+        </>
+      )
+    },
+  })
+}

@@ -95,6 +95,35 @@ interface CompactCardProps {
   readonly note?: string | undefined
 }
 
+/** Narrow an unknown value to a plain object record. */
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The compact body of an insight card: parameters and the command JSON. */
+function InsightCardBody({ operation, tr }: { readonly operation: OperationView; readonly tr: (key: MsgKey) => string }): ReactNode {
+  const params = isRecordObject(operation.params) ? operation.params : undefined
+  const result = isRecordObject(operation.result) ? operation.result : undefined
+  const json = result !== undefined && result['json'] !== undefined ? result['json'] : result
+  const jsonText = json === undefined ? undefined : (typeof json === 'string' ? json : JSON.stringify(json, null, 2))
+  return (
+    <>
+      {params !== undefined && Object.keys(params).length > 0 && (
+        <div className={css.detailSection}>
+          <div className={css.sectionTitle}>{tr('toolview.params')}</div>
+          <pre className={css.payload} data-unreal-insight-params>{JSON.stringify(params, null, 2)}</pre>
+        </div>
+      )}
+      {jsonText !== undefined && (
+        <div className={css.detailSection}>
+          <div className={css.sectionTitle}>{tr('toolview.json')}</div>
+          <pre className={css.payload} data-unreal-insight-json>{jsonText}</pre>
+        </div>
+      )}
+    </>
+  )
+}
+
 /**
  * The compact card: the same header geometry and body table as the full card,
  * with one state badge and (on the fallback arm) the raw result text.
@@ -106,6 +135,7 @@ function CompactCard(props: CompactCardProps): ReactNode {
   const { operation, callId, phase, tr, state, resultText, note } = props
   const title = runningTitle(operation, tr)
   const details = argsDetails(operation)
+  const insightTool = operation.tool.startsWith('unreal_insight_')
   const failed = operation.ok === false
   return (
     <div
@@ -138,7 +168,8 @@ function CompactCard(props: CompactCardProps): ReactNode {
         <div className={css.cardError} data-unreal-error-line>{resultText.length > 220 ? `${resultText.slice(0, 220)}…` : resultText}</div>
       )}
       <div className={css.cardBody} data-unreal-card-body>
-        {details !== undefined && <DetailsView details={details} tr={tr} />}
+        {details !== undefined && !insightTool && <DetailsView details={details} tr={tr} />}
+        {insightTool && <InsightCardBody operation={operation} tr={tr} />}
         {state === 'fallback' && resultText !== undefined && !failed && (
           <>
             <div className={css.detailSection}>

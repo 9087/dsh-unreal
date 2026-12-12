@@ -414,6 +414,8 @@ export const en = {
   'toolview.running': 'Running…',
   'toolview.incomplete': 'Partial',
   'toolview.result': 'Result',
+  'toolview.params': 'Params',
+  'toolview.json': 'JSON',
   'toolview.fallbackNote': 'The full history record for this call is not available yet; showing the arguments and result text.',
 
   'row.ok': 'ok',
@@ -922,6 +924,8 @@ export const zh: Record<MsgKey, string> = {
   'toolview.running': '执行中…',
   'toolview.incomplete': '不完整',
   'toolview.result': '结果',
+  'toolview.params': '参数',
+  'toolview.json': 'JSON',
   'toolview.fallbackNote': '该调用的完整历史记录暂不可用，仅显示调用参数与结果文本。',
 
   'row.ok': '成功',
