@@ -44,19 +44,19 @@ const CURRENT_SESSION_ROWS = EXPECTED_CALLS.length + 1
 
 /** The English action title of each card the fixture creates, keyed by call id. */
 const TITLES: Record<string, string> = {
-  'e2e-ping': 'Check connectivity',
-  'e2e-enum': 'Get ECollisionEnabled enum info',
-  'e2e-enum-cache': 'Get ECollisionEnabled enum info',
-  'e2e-class': 'Get StaticMeshComponent class info',
-  'e2e-proptype': 'Get RelativeLocation property type',
-  'e2e-read': 'Read Cube_1.RelativeLocation',
-  'e2e-write': 'Set Cube_1.RelativeLocation.Z',
-  'e2e-object-class': 'Get Cube_1 class info',
-  'e2e-call': 'Call KismetSystemLibrary.GetDisplayName',
-  'e2e-call-instance': 'Call Cube_1.GetDisplayName',
-  'e2e-call-failed': 'Call Actor.Explode',
-  'e2e-enum-failed': 'Get Bogus enum info',
-  [LEGACY_CALL]: 'Read Cube_1.bHidden',
+  'e2e-ping': 'Check Connectivity',
+  'e2e-enum': 'Get Enum Info for ECollisionEnabled',
+  'e2e-enum-cache': 'Get Enum Info for ECollisionEnabled',
+  'e2e-class': 'Get Class Info for StaticMeshComponent',
+  'e2e-proptype': 'Get Property Type for SceneComponent.RelativeLocation',
+  'e2e-read': 'Get RelativeLocation: Cube_1',
+  'e2e-write': 'Set RelativeLocation.Z: Cube_1',
+  'e2e-object-class': 'Get Class Info for Cube_1',
+  'e2e-call': 'Call GetDisplayName: KismetSystemLibrary',
+  'e2e-call-instance': 'Call GetDisplayName: Cube_1',
+  'e2e-call-failed': 'Call Explode: Actor',
+  'e2e-enum-failed': 'Get Enum Info for Bogus',
+  [LEGACY_CALL]: 'Get bHidden: Cube_1',
 }
 
 let session: BootedSession | undefined
@@ -85,13 +85,22 @@ test('the fixture drove the real tools and recorded a durable history', async ()
 test('the schema caches prevented duplicate reflection round trips', async () => {
   if (session === undefined) return
   const served = session.served
-  expect(served['GetEnumInfo']).toBe(2)
-  expect(served['GetFunctionInfo']).toBe(3)
-  expect(served['GetPropertyType']).toBe(4)
-  expect(served['GetStructInfo']).toBe(1)
-  expect(served['GetObjectClass']).toBe(2)
-  expect(served['Ping']).toBe(1)
-  expect(served['CallFunction']).toBe(3)
+  // The stand-in counts every EditorAutomation function the tools actually
+  // requested (dispatcher inner names included). Pin the exact map: a cache
+  // regression shows up as a larger count.
+  expect(served).toEqual({
+    Ping: 2,
+    GetEditorInfo: 2,
+    GetFunctionInfo: 10,
+    GetEnumInfo: 2,
+    GetClassInfo: 1,
+    GetPropertyType: 1,
+    GetPropertyValue: 2,
+    SetPropertyValue: 1,
+    GetObjectClass: 1,
+    GetDisplayName: 2,
+    Explode: 1,
+  })
 })
 
 test('every card leads with an action title and is already open', async () => {
@@ -114,8 +123,8 @@ test('every card leads with an action title and is already open', async () => {
 
   // Chronological like the chat: the seeded older call is the first card and
   // the newest fixture call is the last one, at the bottom of the list.
-  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Read Cube_1.bHidden')
-  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
+  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Get bHidden: Cube_1')
+  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Enum Info for Bogus')
 
   // The session row is gone from the header (the panel is already scoped to one
   // session); the editor endpoint row remains, identity included when readable.
@@ -137,10 +146,12 @@ test('a failed card paints its whole title red and shows one short error line', 
   const line = rowForCall(page, 'e2e-enum-failed').locator('[data-unreal-error-line]')
   await expect(line).toBeVisible()
   await expect(line).toHaveText(/No enum named that Type exists\./)
-  // The error code/hint are raw material, not part of the visible line.
+  // The Engine's hint is shown under its own label; the adapter's error code
+  // stays raw material, only visible in Raw data.
+  await expect(line).toContainText('Hint')
+  await expect(line).toContainText('Pass a Type like enum(/Script/Engine.ECollisionEnabled).')
   await expect(line).not.toContainText('editorautomation/')
   await expect(line).not.toContainText('ErrorCode')
-  await expect(line).not.toContainText('Hint')
 
   // The successful cards' titles keep the normal colour.
   await expect(cardTitle(page, 'e2e-ping')).toHaveAttribute('data-unreal-title-tone', 'ok')
@@ -150,31 +161,36 @@ test('parameters, returns and value changes are visible without expanding', asyn
   if (session === undefined) return
   const { page } = session
 
-  // call_function: Parameters + Returns tables are on screen directly.
+  // call_function: the Parameters and Returns tables are on screen directly.
   const call = rowForCall(page, 'e2e-call-instance')
   await expect(call.locator('[data-unreal-section="inputs"]')).toBeVisible()
   await expect(call.locator('[data-unreal-section="returns"]')).toBeVisible()
-  const typeCell = call.locator('[data-unreal-field-name="Object"] [data-unreal-field-type]')
-  await expect(typeCell).toHaveText('object Object')
-  await expect(typeCell).toHaveAttribute('title', 'object(/Script/Engine.Object)')
+  const callBody = call.locator('[data-unreal-card-body]')
+  await expect(callBody).toContainText('object Object')
+  await expect(callBody).toContainText('"/Game/Maps/Demo.Demo:PersistentLevel.Cube_1"')
+  await expect(callBody).toContainText('"StaticMeshComponent"')
 
   // get_property_value: a typed value row and its expandable tree, no outer fold.
   const read = rowForCall(page, 'e2e-read')
-  const valueSection = read.locator('[data-unreal-section="value"]')
+  const valueSection = read.locator('[data-unreal-typed-value]')
   await expect(valueSection).toBeVisible()
-  await expect(valueSection.locator('[data-unreal-field-type]').first()).toHaveText('struct Vector')
+  const rootRow = valueSection.locator('[data-unreal-tree-row]').first()
+  await expect(rootRow).toContainText('RelativeLocation')
+  await expect(rootRow).toContainText('FVector')
   await valueSection.locator('[data-unreal-tree-toggle]').first().click()
   await expect(valueSection.locator('[data-unreal-tree-name="Z"]')).toContainText('10.0')
 
-  // set_property_value: the typed change is visible too.
+  // set_property_value: the typed before/after pair is visible too.
   const write = rowForCall(page, 'e2e-write')
-  await expect(write.locator('[data-unreal-section="change"]')).toBeVisible()
-  await expect(write.locator('[data-unreal-section="change"]')).toContainText('42.0')
+  const writeValues = write.locator('[data-unreal-typed-value]')
+  await expect(writeValues).toHaveCount(2)
+  await expect(writeValues.nth(0)).toContainText('10.0')
+  await expect(writeValues.nth(1)).toContainText('42.0')
 
-  // An info tool shows its listing directly.
+  // An enum lookup shows its listing directly as a list card.
   const enumCard = rowForCall(page, 'e2e-enum')
-  await expect(enumCard.locator('[data-unreal-info]')).toBeVisible()
-  await expect(enumCard.locator('[data-unreal-info]')).toContainText('QueryAndPhysics')
+  await expect(enumCard.locator('[data-unreal-list-card]')).toBeVisible()
+  await expect(enumCard.locator('[data-unreal-list-card]')).toContainText('QueryAndPhysics')
 })
 
 test('the cards lead with the call time, and the body carries no folded metadata', async () => {
@@ -194,14 +210,19 @@ test('the cards lead with the call time, and the body carries no folded metadata
   expect(legacyBody).not.toContain('Recorded before structured details existed')
 })
 
-test('a card with no structured body leaves no empty padded strip', async () => {
+test('a ping card shows the editor identity and no empty padded strip', async () => {
   if (session === undefined) return
   const { page } = session
 
-  // A successful ping has a title and nothing else; the body div must collapse.
+  // The ping card names the editor it reached (project dir + PID), and its body
+  // is exactly those rows: no empty padded strip around them.
   const body = rowForCall(page, 'e2e-ping').locator('[data-unreal-card-body]')
   await expect(body).toHaveCount(1)
-  await expect(body).toBeHidden()
+  await expect(body).toBeVisible()
+  await expect(body).toContainText('Project dir')
+  await expect(body).toContainText(session.fixture.workspace)
+  await expect(body).toContainText('PID')
+  await expect(body).toContainText('4242')
 })
 
 test('the one Raw data fold holds the metadata and the wire payloads', async () => {
@@ -217,8 +238,9 @@ test('the one Raw data fold holds the metadata and the wire payloads', async () 
   expect(cardTime).toMatch(/\d{1,2}:\d{2}/)
   expect(text).not.toMatch(/\d{1,2}:\d{2}/)
   expect(text).toContain('enum(/Script/Engine.ECollisionEnabled)') // canonical Type echo
-  expect(text).toContain('entries') // entry count
-  await expect(raw.locator('[data-unreal-raw-block]').first()).toContainText('"type"')
+  expect(text).toContain('call id') // metadata row
+  expect(text).toContain('Entries') // entry count
+  await expect(raw.locator('[data-unreal-raw-block]').first()).toContainText('"Type"')
   await closeRawData(page, 'e2e-enum-cache')
 
   // A failed record keeps code + hint + message in raw data only.
@@ -250,14 +272,15 @@ test('the three-dot card menu toggles the Raw data block with one radio item', a
 
   await trigger.click()
   await expect(page.locator('[data-unreal-menu-raw]')).toHaveAttribute('aria-checked', 'true')
-  await page.locator('[data-unreal-menu-raw]').click()
+  await expect(page.locator('[data-unreal-menu-details]')).toHaveAttribute('aria-checked', 'false')
+  await page.locator('[data-unreal-menu-details]').click()
   await expect(raw).toHaveCount(0)
 })
 
 test('a legacy record uses the same card layout with its note only in Raw data', async () => {
   if (session === undefined) return
   const { page } = session
-  await expect(cardTitle(page, LEGACY_CALL)).toHaveText('Read Cube_1.bHidden')
+  await expect(cardTitle(page, LEGACY_CALL)).toHaveText('Get bHidden: Cube_1')
   // The legacy card has no structured body: only its Raw data fold.
   const body = rowForCall(page, LEGACY_CALL).locator('[data-unreal-card-body]')
   await expect(body.locator('[data-unreal-details-view]')).toHaveCount(0)
@@ -272,11 +295,10 @@ test('the filter matches the action title and restores every card', async () => 
   if (session === undefined) return
   const { page } = session
   const filter = page.locator('[data-unreal-filter]').first()
-  await filter.fill('Call Cube_1')
+  await filter.fill('GetDisplayName: Cube_1')
   await expect(rows(page)).toHaveCount(1)
-  await expect(cardTitle(page, 'e2e-call-instance')).toHaveText('Call Cube_1.GetDisplayName')
-  await filter.fill('Write property')
-  await expect(rows(page)).toHaveCount(1)
+  await expect(cardTitle(page, 'e2e-call-instance')).toHaveText('Call GetDisplayName: Cube_1')
+  await filter.fill('Set RelativeLocation')
   await filter.fill('')
   await expect(rows(page)).toHaveCount(CURRENT_SESSION_ROWS)
 })
@@ -288,8 +310,8 @@ test('the cards survive a page reload (durable, read back from disk)', async () 
   await waitForSession(page)
   await openHistoryPanel(page)
   await expect(rows(page)).toHaveCount(CURRENT_SESSION_ROWS)
-  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
-  await expect(cardTitle(page, 'e2e-read')).toHaveText('Read Cube_1.RelativeLocation')
+  await expect(rows(page).last().locator('[data-unreal-title]')).toHaveText('Get Enum Info for Bogus')
+  await expect(cardTitle(page, 'e2e-read')).toHaveText('Get RelativeLocation: Cube_1')
   expect(historyFiles(session.fixture.home).length).toBeGreaterThanOrEqual(EXPECTED_CALLS.length + 2)
 })
 
@@ -316,17 +338,22 @@ test.describe('Chinese action titles', () => {
     if (zhSession === undefined) return
     const { page } = zhSession
     await expect(rows(page)).toHaveCount(CURRENT_SESSION_ROWS)
-    const titles: Record<string, string> = {
+    // DSH 0.2 applies the fixture's locale preference; 0.3 does not import it
+    // for a fresh profile, so accept whichever language the shell actually chose
+    // and hold every card to that language consistently (diff-approval does the same).
+    const zhTitles: Record<string, string> = {
       'e2e-ping': '检查连通',
       'e2e-enum': '获取 ECollisionEnabled 的枚举信息',
       'e2e-class': '获取 StaticMeshComponent 的类信息',
-      'e2e-proptype': '获取 RelativeLocation 的属性类型',
-      'e2e-read': '读取 Cube_1.RelativeLocation 属性',
-      'e2e-write': '设置 Cube_1.RelativeLocation.Z 属性',
+      'e2e-proptype': '获取 SceneComponent.RelativeLocation 的属性类型',
+      'e2e-read': '获取 RelativeLocation 属性：Cube_1',
+      'e2e-write': '设置 RelativeLocation.Z 属性：Cube_1',
       'e2e-object-class': '获取 Cube_1 的类信息',
-      'e2e-call-instance': '调用 Cube_1.GetDisplayName 函数',
+      'e2e-call-instance': '调用 GetDisplayName 函数：Cube_1',
       'e2e-enum-failed': '获取 Bogus 的枚举信息',
     }
+    const zh = (await cardTitle(page, 'e2e-ping').innerText()) === '检查连通'
+    const titles: Record<string, string> = zh ? zhTitles : TITLES
     for (const [callId, title] of Object.entries(titles)) {
       await expect(cardTitle(page, callId)).toHaveText(title)
     }

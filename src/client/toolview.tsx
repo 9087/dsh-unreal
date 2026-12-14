@@ -150,10 +150,10 @@ function CompactCard(props: CompactCardProps): ReactNode {
           data-unreal-title
           data-unreal-title-tone={failed ? 'failed' : 'ok'}
         >
-          {title}{' '}
-          <span className={css.cardTime} data-unreal-time title={new Date(operation.time).toLocaleString()}>
-            {formatClock(operation.time, Date.now())}
-          </span>
+          {title}
+        </span>
+        <span className={css.cardTime} data-unreal-time title={new Date(operation.time).toLocaleString()}>
+          {formatClock(operation.time, Date.now())}
         </span>
         <span
           className={css.toolviewState}

@@ -18,6 +18,7 @@
  */
 
 import type { EditorAutomationClient } from './client.ts'
+import { kitErrorCodeName } from './types.ts'
 import { captureRcCall } from '../audit-capture.ts'
 import type { RcCallSnapshot } from '../audit-capture.ts'
 import { KitError, isKitError } from './errors.ts'
@@ -309,8 +310,12 @@ function invokeOut(
     if (successValue !== undefined && !success) {
       const message = typeof record['ErrorMessage'] === 'string' ? record['ErrorMessage'] : ''
       const hint = typeof record['Hint'] === 'string' ? record['Hint'] : ''
+      // Prefer the typed Kit code (`enum-not-found`, ...) the envelope's ErrorCode names.
+      const code = Number(record['ErrorCode'])
+      const mapped = Number.isFinite(code) && code !== 0 ? kitErrorCodeName(functionName, code) : ''
+      const codeName = mapped !== '' && mapped !== `error-${code}` ? mapped : `${functionName}Failed`
       throw new KitError(
-        `editorautomation/${functionName}Failed`,
+        `editorautomation/${codeName}`,
         message === '' ? `${functionName} failed.` : message,
         { functionName, ...(hint === '' ? {} : { hint }) },
       )

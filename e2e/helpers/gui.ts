@@ -175,7 +175,14 @@ export async function openRawData(page: Page, callId: string): Promise<Locator> 
  */
 export async function closeRawData(page: Page, callId: string): Promise<void> {
   const raw = rawData(page, callId)
-  if (await raw.isVisible().catch(() => false)) await toggleRawData(page, callId)
+  if (await raw.isVisible().catch(() => false)) {
+    const row = rowForCall(page, callId)
+    await row.scrollIntoViewIfNeeded()
+    await row.locator('[data-unreal-card-menu]').first().click({ timeout: 20_000 })
+    // The menu is a radio group (Custom / Details / Raw): move off Raw to close it.
+    await page.locator('[data-unreal-menu-details]').first().click({ timeout: 20_000 })
+    await sleep(200)
+  }
   await expect(raw).toHaveCount(0)
 }
 

@@ -167,11 +167,41 @@ function classPathOf(parameters) {
   return String(parameters.Type ?? '').replace(/^class\((.*)\)$/, '$1')
 }
 
+/** EditorAutomation library functions the fixture answers through the dispatcher. */
+const LIBRARY_FUNCTIONS = new Set([
+  'Ping',
+  'GetEditorInfo',
+  'GetEnumInfo',
+  'GetStructInfo',
+  'GetClassInfo',
+  'GetFunctionInfo',
+  'GetPropertyType',
+  'GetObjectClass',
+  'GetPropertyValue',
+  'SetPropertyValue',
+  'GetRecentLog',
+  'GetBlueprintInfo',
+  'CaptureScreenshot',
+  'ListAssets',
+])
+
 /** The one result each EditorAutomation function answers, keyed by FunctionName. */
 function editorKitResult(functionName, parameters) {
   switch (functionName) {
     case 'Ping':
       return 'pong'
+    case 'GetEditorInfo':
+      // The panel shows history only for the connected editor's project, so the
+      // stand-in reports a real identity to make the seeded records belong to it.
+      return ok({
+        Info: {
+          ProcessId: 4242,
+          EngineVersion: '5.8.2-0000+++UE5+Release-5.8',
+          ProjectName: 'E2eProject',
+          ProjectDir: CWD,
+          bIsEditor: true,
+        },
+      })
     case 'GetEnumInfo':
       if (String(parameters.Type ?? '').includes('Bogus')) {
         return fail(3, 'No enum named that Type exists.', 'Pass a Type like enum(/Script/Engine.ECollisionEnabled).')
@@ -333,7 +363,9 @@ async function startStandIn() {
       }
       const functionName = String(body.FunctionName ?? '')
       const parameters = body.Parameters ?? {}
-      served.push({ functionName, parameters })
+      // Dispatcher calls carry the real function name inside ParametersJson;
+      // count that so the cache assertions see per-function requests.
+      served.push({ functionName: functionName === 'CallFunction' ? String(parameters.FunctionName ?? functionName) : functionName, parameters })
       let answer
       if (functionName === 'CallFunction') {
         const innerFunctionName = String(parameters.FunctionName ?? '')
@@ -346,7 +378,13 @@ async function startStandIn() {
             innerParameters = {}
           }
         }
-        answer = dispatcherAnswer(innerFunctionName, innerParameters)
+        // Library functions go through the dispatcher result (envelope + out
+      // parameters); a plain UObject call (GetDisplayName, Explode, ...) answers
+      // with the target function's own result struct, which is what the
+      // call_function tool reads.
+      answer = LIBRARY_FUNCTIONS.has(innerFunctionName)
+        ? dispatcherAnswer(innerFunctionName, innerParameters)
+        : editorKitResult('CallFunction', { ...innerParameters, FunctionName: innerFunctionName })
       } else {
         answer = editorKitResult(functionName, parameters)
       }
@@ -484,6 +522,49 @@ function outcomeText(value, failure) {
 }
 
 /**
+ * Publish one live session and return it, across DSH 0.2 and 0.3.
+ *
+ * 0.2 creates through `ctx.sessions.create`; 0.3 prepares the session from
+ * persisted data and enters/announces it (`SessionStore`). The e2e suite runs
+ * against whichever DSH the `DSH_BIN` points at.
+ *
+ * @param ctx - the host context.
+ * @param id - session id.
+ * @returns the live session.
+ */
+async function createLiveSession(ctx, id) {
+  if (typeof ctx.sessions?.create === 'function') {
+    return ctx.sessions.create(id, { meta: { cwd: CWD } })
+  }
+  const sessionData = typeof ctx.get === 'function' ? ctx.get('sessionData') : undefined
+  if (sessionData === undefined || typeof sessionData.create !== 'function') {
+    throw new Error('sessions.create is unavailable and no sessionData service is present')
+  }
+  const data = await sessionData.create(id, { cwd: CWD })
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
+  return session
+}
+
+/**
+ * Append one event, in whichever shape the running DSH session accepts.
+ *
+ * 0.2 takes `(type, payload, opts)`; 0.3 takes a batch of `[type, payload, opts?]`
+ * tuples.
+ *
+ * @param session - the live session.
+ * @param type - event type, e.g. `turn/start`.
+ * @param data - event payload.
+ * @param opts - optional surface intent.
+ * @returns the append result.
+ */
+function appendEvent(session, type, data, opts) {
+  if (session.append.length >= 2) return session.append(type, data, opts)
+  return session.append([[type, data, ...(opts === undefined ? [] : [opts])]])
+}
+
+/**
  * Publish the session, drive the real tools, and print the marker lines.
  *
  * @param ctx - the host context.
@@ -505,10 +586,10 @@ async function run(ctx) {
   log(`DSH_UNREAL_E2E_STANDIN=http://127.0.0.1:${RC_PORT}`)
 
   if (ctx.sessions.get(SESSION_ID) === undefined) {
-    const session = ctx.sessions.create(SESSION_ID, { meta: { cwd: CWD } })
-    session.append('turn/start', { turn: 1 })
-    session.append('step/start', { turn: 1, step: 1 })
-    session.append('user/message', {
+    const session = await createLiveSession(ctx, SESSION_ID)
+    appendEvent(session, 'turn/start', { turn: 1 })
+    appendEvent(session, 'step/start', { turn: 1, step: 1 })
+    appendEvent(session, 'user/message', {
       id: 'msg-user-1',
       role: 'user',
       content: [{ type: 'text', text: 'Inspect the cube component and raise it to Z=42.' }],
@@ -522,7 +603,7 @@ async function run(ctx) {
         results.push({ callId: call.callId, ok: false, code: 'missing-tool' })
         continue
       }
-      session.append('tool/call', {
+      appendEvent(session, 'tool/call', {
         turn: 1,
         step: 1,
         callId: call.callId,
@@ -536,7 +617,7 @@ async function run(ctx) {
           agent: { id: SESSION_ID },
         })
         results.push({ callId: call.callId, ok: true, code: '' })
-        session.append('tool/result', {
+        appendEvent(session, 'tool/result', {
           turn: 1,
           step: 1,
           message: toolMessage(call.callId, outcomeText(value, undefined)),
@@ -544,7 +625,7 @@ async function run(ctx) {
       } catch (error) {
         const code = typeof error?.code === 'string' ? error.code : 'error'
         results.push({ callId: call.callId, ok: false, code })
-        session.append('tool/result', {
+        appendEvent(session, 'tool/result', {
           turn: 1,
           step: 1,
           message: toolMessage(call.callId, outcomeText(undefined, { code, message: String(error?.message ?? error) })),
@@ -568,8 +649,8 @@ async function run(ctx) {
       }
     }
 
-    session.append('step/end', { turn: 1, step: 1 })
-    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    appendEvent(session, 'step/end', { turn: 1, step: 1 })
+    appendEvent(session, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     // Request counts per EditorAutomation function: the schema-cache assertions read
     // these (two enum tool calls, one GetEnumInfo request).

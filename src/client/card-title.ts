@@ -212,9 +212,10 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       return tr('card.editorInfo')
     case 'unreal_get_enum_info': {
       const path = enumObjectPath(operation)
-      return path === undefined
+      const name = path === undefined ? undefined : (shortObjectName(path) ?? path)
+      return name === undefined
         ? tr('tool.get_enum_info')
-        : fill(tr('card.enumInfo'), { name: path })
+        : fill(tr('card.enumInfo'), { name })
     }
     case 'unreal_get_struct_info':
       return fill(tr('card.structInfo'), { name: typeName(operation) ?? '' })
@@ -244,7 +245,7 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const name = operation.propertyPath ?? paramText(operation, 'propertyPath') ?? ''
       return fill(objectPath === undefined ? tr('card.read') : tr('card.readFor'), {
         name,
-        ...(objectPath === undefined ? {} : { object: objectPath }),
+        ...(objectPath === undefined ? {} : { object: shortObjectName(objectPath) ?? objectPath }),
       })
     }
     case 'unreal_set_property_value': {
@@ -252,7 +253,7 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const name = operation.propertyPath ?? paramText(operation, 'propertyPath') ?? ''
       return fill(objectPath === undefined ? tr('card.write') : tr('card.writeFor'), {
         name,
-        ...(objectPath === undefined ? {} : { object: objectPath }),
+        ...(objectPath === undefined ? {} : { object: shortObjectName(objectPath) ?? objectPath }),
       })
     }
     case 'unreal_call_function': {
@@ -260,7 +261,7 @@ function composeActionTitle(operation: OperationView, tr: Tr): string {
       const name = operation.functionName ?? paramText(operation, 'functionName') ?? ''
       return fill(objectPath === undefined ? tr('card.call') : tr('card.callWithObject'), {
         name,
-        ...(objectPath === undefined ? {} : { object: objectPath }),
+        ...(objectPath === undefined ? {} : { object: shortObjectName(objectPath) ?? objectPath }),
       })
     }
     case 'unreal_call_functions': {

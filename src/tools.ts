@@ -46,6 +46,7 @@ import type {
   KitBatchCallResult,
   KitCallFunctionResult,
 } from './kit/types.ts'
+import { kitErrorCodeName } from './kit/types.ts'
 import { INSIGHT_GROUP_SPECS, INSIGHT_GROUPS, INSIGHT_OPTION_FLAGS, buildInsightGroupArgs, parseInsightOutput, validateInsightArgs } from './insight.ts'
 import type { InsightOptionName } from './insight.ts'
 import type { InsightCli } from './insight.ts'
@@ -823,10 +824,55 @@ function groupsFor(agentId: string | undefined): Set<string> {
   return groups
 }
 
+/**
+ * 0.2's per-agent visibility option, carried by `registerTool(def, { when })`.
+ *
+ * DSH 0.3 dropped the second argument: its registry has no per-agent visibility
+ * mask there (scoped restrictions replace it), so the option is ignored there
+ * and the optional tool groups stay merely a runtime switch.
+ */
+interface LegacyToolRegistrationOptions {
+  when?: (context: { readonly agent?: { readonly id?: unknown } | undefined }) => boolean
+}
+
 export function registerTools(ctx: Context, deps: ToolDeps): void {
   // Tell the model to stay on this plugin's path rather than hand-rolling the
   // same HTTP calls: a shell `curl` at the Remote Control port would skip the
   // result-struct checks and leave no history row for the user to review.
+  /**
+   * Register one tool with its optional group gate.
+   *
+   * 0.2 supports per-agent visibility (`{ when }`); 0.3's registry has no such
+   * argument and ignores it. The gate is therefore also enforced when the tool
+   * runs, so an optional group cannot be called before it is enabled on either
+   * version.
+   */
+  const registry = ctx.tools as unknown as {
+    register(tool: unknown, options?: LegacyToolRegistrationOptions): () => void
+  }
+  const registerTool = (
+    toolDefinition: { readonly name?: string; readonly execute?: (args: never, exec: never) => unknown },
+    options?: LegacyToolRegistrationOptions,
+  ): (() => void) => {
+    const gate = options?.when
+    if (gate === undefined || toolDefinition.execute === undefined) return registry.register(toolDefinition as unknown, options)
+    const execute = toolDefinition.execute
+    const gated = {
+      ...toolDefinition,
+      execute: (args: never, exec: { readonly agent?: { readonly id?: unknown } | undefined }) => {
+        if (!gate({ agent: exec.agent })) {
+          throw new KitError(
+            'unreal/tool-group-disabled',
+            `This tool is disabled. Enable its tool group with unreal_set_tool_groups first.`,
+            { hint: 'Call unreal_set_tool_groups with groups=[...] and enabled=true before using it.' },
+          )
+        }
+        return execute(args, exec as never)
+      },
+    }
+    return registry.register(gated, options)
+  }
+
   ctx.inject(['systemPrompt'], scoped => {
     const prompt = scoped.get('systemPrompt') as
       | {
@@ -845,7 +891,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     )
   })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_ping',
     description:
       'Liveness probe for the Unreal EditorAutomation plugin. Calls EditorAutomationLibrary.Ping and returns "pong" when the plugin module is loaded and Remote Control answered. When the plugin also supports GetEditorInfo, the answer carries the editor process id, engine version and project, so one probe identifies the editor too. Use it before a batch of editor work when you are unsure the editor is running.',
@@ -900,7 +946,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_editor_info',
     description:
       'Describe the Unreal editor process behind the Remote Control endpoint: its OS process id (PID), engine version, project name and directory, and whether the answering process is an editor. Use it to identify which editor instance the tools are talking to; the PID is also what a person needs to find the process in a task manager.',
@@ -939,7 +985,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_enum_info',
     description:
       `Describe one Unreal enum by its canonical Type string: every entry's C++ name, display name and numeric value. Enum values on the wire are NUMBERS; resolve a number to a name here before writing it into any ValueJson. ${WIRE_CONVENTIONS}`,
@@ -982,7 +1028,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_struct_info',
     description:
       `Describe one Unreal struct: every member's name and canonical Type. Use it to learn the keys and scalar encodings of a struct before writing a struct property or a struct-typed function parameter as nested JSON text. ${WIRE_CONVENTIONS}`,
@@ -1024,7 +1070,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_class_info',
     description:
       `Describe one Unreal class (or the class of an object Type): its properties and every BlueprintCallable function with parameter names, directions and return type. This is how you learn valid property paths and exact function parameter names before calling unreal_get_property_value, unreal_set_property_value or unreal_call_function. ${WIRE_CONVENTIONS}`,
@@ -1088,7 +1134,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_function_info',
     description:
       `Describe one BlueprintCallable function of a class: its parameters (names, canonical Types, directions), its return Type and its editor tooltip. Use it to learn the exact parameter keys for unreal_call_function —keys are C++ parameter names, not display names —and to know which out parameters come back. ${WIRE_CONVENTIONS}`,
@@ -1163,7 +1209,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_property_type',
     description:
       `Resolve the canonical Type of one property path without touching an object instance. Purely schema-based, so it works for a class Type you have not opened and can be cached by the caller. Returns the Type string the reflection API would report. ${WIRE_CONVENTIONS}`,
@@ -1215,7 +1261,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_object_class',
     description:
       'Resolve the canonical class Type of a live Unreal object from its object path. Useful for level instances, whose path names no class: the returned "class(/Script/Engine.…)" Type is what unreal_get_class_info, unreal_get_function_info and unreal_get_property_type accept. Cached per object path, so repeated lookups do not cost another round trip.',
@@ -1259,7 +1305,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_property_value',
     description:
       `Read one property of a live Unreal object as nested JSON text. PropertyPath accepts dotted struct traversal and array indices ("RelativeLocation.X", "OverrideMaterials[0]"). The result carries both "valueJson" (the Engine's exact text, scalars as strings, enums numeric) and "value" (that text parsed, when it parses). ${WIRE_CONVENTIONS}`,
@@ -1328,7 +1374,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_property_value',
     description:
       `Write one property of a live Unreal object from nested JSON text. Pass either "valueJson" (the raw JSON text the Engine takes: scalars as strings, enums numeric) or "value" (the same thing as a structured value, which this tool serializes). The result reports the value before and after the write. Set generateTransaction to make the write an editor undo step. ${WIRE_CONVENTIONS}`,
@@ -1421,7 +1467,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_call_function',
     description:
       `Call one BlueprintCallable function on a live Unreal object with nested-JSON parameters. Pass either "parametersJson" (a JSON object keyed by parameter name, which is what the Engine takes) or "parameters" (the same as a structured value, serialized here); omitted parameters keep their defaults. The result carries "returnValueJson"/"returnValue", out parameters and the return Type; an empty return value means the function returned nothing, which is success. Set generateTransaction to make the call an editor undo step. ${WIRE_CONVENTIONS}`,
@@ -1520,7 +1566,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
           const envelope = asAutomationEnvelope(returnParsed.value)
           if (envelope !== undefined && !envelope.success) {
             throw new KitError(
-              `editorautomation/${functionName}Failed`,
+              `editorautomation/${envelopeErrorCodeName(functionName, envelope)}`,
               envelope.errorMessage === ''
                 ? `${functionName} failed (input error ${String(envelope.errorCode)}).`
                 : envelope.errorMessage,
@@ -1556,7 +1602,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_call_functions',
     description:
       `Call several EditorAutomation functions in one Remote Control round trip. Each entry is {objectPath, functionName, parametersJson | parameters, generateTransaction?}; calls run sequentially so later calls see earlier side effects, a failing entry does not stop the batch, and every entry reports its own result. Use this instead of many unreal_call_function calls when a task is a known list of calls; up to 256 calls per batch. ${WIRE_CONVENTIONS}`,
@@ -1681,7 +1727,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_start_pie',
     description: 'Start Play-In-Editor. Pass levelPath to play a specific map; omit it to use the currently open level.',
     parameters: {
@@ -1702,7 +1748,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_stop_pie',
     description: 'Request the current Play-In-Editor session to stop.',
     parameters: {},
@@ -1718,7 +1764,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_is_pie_running',
     description: 'Whether a Play-In-Editor session is running or queued.',
     parameters: {},
@@ -1734,7 +1780,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_send_key',
     description: 'Simulate one key press (down + up) inside the running PIE session, routed to the game viewport. KeyName is an FKey name such as Up, Down, Left, Right, W, A, S, D, R, Space, Enter.',
     parameters: {
@@ -1762,7 +1808,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_screenshot',
     description:
       'Capture a PNG screenshot. target "game" (default) captures the running PIE game viewport —the actual game picture —and is asynchronous: this tool waits for the engine to write the file (up to waitMs) and reports whether it exists. target "editor" captures the active editor window synchronously. Omit filePath and the adapter writes a uniquely named PNG under its own temp screenshot directory (two captures can never overwrite each other, so the recorded history preview keeps its bytes).',
@@ -1852,7 +1898,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_recent_log',
     description:
       'Read recent editor diagnostics captured in-memory by EditorAutomation: it records Warning and above from the engine output log into a 4096-line ring buffer, so you can inspect what the editor reported without reading log files. Entries come oldest-first with time, verbosity number (Fatal=1, Error=2, Warning=3), category and message. Use it after a suspicious or failed operation. This tool reaches EditorAutomation through its generic CallFunction dispatcher — the calling convention every tool in this plugin uses.',
@@ -1925,7 +1971,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_tool_groups',
     description: 'Enable or disable optional tool groups for this agent. UMG groups gate the UMG tools; the insight group gates the InsightCli tools. A disabled group stays invisible.',
     parameters: {
@@ -1951,7 +1997,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_roots',
     description: 'List PIE UMG root widget ObjectPaths. Requires the umg group.',
     parameters: {},
@@ -1968,7 +2014,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_blueprint_path',
     description: 'Get the WidgetBlueprint asset path for one UMG widget. Requires the umg group.',
     parameters: {
@@ -1988,7 +2034,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_class_path',
     description: 'Get the UClass path for one UMG widget. Requires the umg group.',
     parameters: {
@@ -2008,7 +2054,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_tree_diff',
     description: 'Read the PIE UMG tree diff for one root. First call is the full tree, later calls are deltas. Requires the umg group.',
     parameters: {
@@ -2027,7 +2073,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_reset_widget_tree_diff_cache',
     description: 'Reset the cached widget tree diff for one root. Requires the umg group.',
     parameters: {
@@ -2046,7 +2092,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_geometry',
     description: 'Read one PIE UMG widget geometry. Requires the umg group.',
     parameters: {
@@ -2067,7 +2113,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
 
   // ----- Widget input (synthetic Slate events; EditorAutomation Input library) -----
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_widget_click',
     description:
       'Click one UMG widget at a normalized point inside it (0..1, default centered) through Slate\'s own event pipeline. Supports mouse button, single/double click and agnostic Ctrl/Alt/Shift/Cmd modifiers. The widget must already be drawn (its cached geometry exists); use unreal_get_widget_geometry to confirm. Requires the umg group.',
@@ -2102,7 +2148,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_focus_widget',
     description: 'Move keyboard focus to one UMG widget and bring its window to the front, so later unreal_send_key_with_modifiers / unreal_send_text reach it. Requires the umg group.',
     parameters: {
@@ -2121,7 +2167,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_send_key_with_modifiers',
     description:
       'Send one key press (down + up) to the focused Slate widget with explicit Ctrl/Alt/Shift/Cmd modifiers, e.g. Ctrl+S or Shift+Tab. Focus a widget first with unreal_focus_widget. Requires the umg group.',
@@ -2149,7 +2195,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_send_text',
     description: 'Send a string as character events to the focused widget (focus it first with unreal_focus_widget). Requires the umg group.',
     parameters: {
@@ -2168,7 +2214,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_widget_mouse_move',
     description: 'Move the synthetic mouse pointer over one UMG widget at a normalized point (0..1) with optional modifiers. Requires the umg group.',
     parameters: {
@@ -2199,7 +2245,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_widget_mouse_wheel',
     description: 'Send one mouse-wheel event at the current pointer position over one UMG widget (positive = scroll up). Requires the umg group.',
     parameters: {
@@ -2228,7 +2274,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
 
   // ----- ListView (virtualized rows) and off-screen widget capture -------------
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_list_view_info',
     description: 'Read the items held by a UMG UListView: item index, item object path and item class. Requires the umg group.',
     parameters: {
@@ -2267,7 +2313,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_list_entry_info',
     description:
       'Read the row widget of one UListView item. List rows are virtualized: an item off screen fails with a NotReady error whose hint asks you to call unreal_scroll_to_list_entry first. Requires the umg group.',
@@ -2312,7 +2358,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_scroll_to_list_entry',
     description: 'Scroll a UListView so the requested item is on screen and return its row widget (creates the row when it was virtualized). Requires the umg group.',
     parameters: {
@@ -2354,7 +2400,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_scroll_to_list_entry_and_click',
     description:
       'Scroll a UListView to one item and click its row. A row created by this call has not been drawn yet, so the click is not dispatched in the same call: the tool errors with a retry hint and the next call clicks the now-drawn row. Requires the umg group.',
@@ -2395,7 +2441,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_capture_widget_screenshot',
     description:
       'Render one UMG widget off-screen into a PNG (UI included, no viewport needed) through FWidgetRenderer at an optional design resolution. Omit filePath and the adapter writes a uniquely named PNG under its own temp screenshot directory. Requires the umg group.',
@@ -2459,7 +2505,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_widget_drag',
     description:
       'Drag from one normalized point to another inside the same UMG widget. The press → moves → release sequence is driven by a ticker across frames; poll unreal_is_mouse_input_pending to know when it finished. Requires the umg group.',
@@ -2509,7 +2555,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_is_mouse_input_pending',
     description: 'Whether an asynchronous synthetic mouse input (a drag started by unreal_widget_drag) is still running. Requires the umg group.',
     parameters: {},
@@ -2526,7 +2572,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_blueprint_info',
     description:
       'Get a Blueprint asset info through EditorAutomation\'s CallFunction dispatcher: asset path, class, parent class, EBlueprintType, EBlueprintStatus, dirty and compile state. An empty assetPath means the asset could not be loaded — call unreal_get_recent_log for the engine reason.',
@@ -2572,7 +2618,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_blueprint_lua_path',
     description: 'Read the KGUI/blueprint-editor Lua path bound to one Blueprint (properties named LuaPath on the asset or its generated class). Empty means no Lua binding was found.',
     parameters: {
@@ -2592,7 +2638,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_blueprint_dirty',
     description: 'Set or clear the dirty flag of one Blueprint asset. Does not compile or save. Failures are reported as tool errors; call unreal_get_recent_log for the engine reason.',
     parameters: {
@@ -2620,7 +2666,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_compile_blueprint',
     description: 'Compile one Blueprint asset without dialogs. A compile with errors fails the call; the error message carries the engine reason.',
     parameters: {
@@ -2639,7 +2685,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_save_blueprint',
     description: 'Save one Blueprint asset without dialogs. Does not compile first. Saving fails while PIE is running, and can fail on read-only files or source-control checkout; the reason is logged by EditorAutomation.',
     parameters: {
@@ -2658,7 +2704,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_blueprint',
     description: 'Create a Blueprint asset at assetPath from parentClass (a class path). BlueprintType is an EBlueprintType value. Failures are reported as tool errors with the engine reason in the log.',
     parameters: {
@@ -2688,7 +2734,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_delete_blueprint',
     description: 'Delete one Blueprint asset without dialogs. Failures are reported as tool errors with the engine reason in the log.',
     parameters: {
@@ -2707,7 +2753,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_current_level_info',
     description: 'Read the current editor Level identity and dirty state through the CallFunction dispatcher. An empty levelPath means no editor world is available.',
     parameters: {},
@@ -2735,7 +2781,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_is_current_level_dirty',
     description: 'Whether the current editor Level has unsaved changes.',
     parameters: {},
@@ -2752,7 +2798,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_level_script_blueprint',
     description: 'Get the current Level\'s Level Script Blueprint (a ULevelScriptBlueprint object path), or an empty string when the Level has none.',
     parameters: {},
@@ -2775,7 +2821,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_level',
     description: 'Create a Level asset; fails when the current Level is dirty or the editor refuses (the reason is logged; call unreal_get_recent_log).',
     parameters: {
@@ -2805,7 +2851,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_open_level',
     description: 'Open a Level asset in the editor. Fails when the Level cannot be loaded (the reason is logged; call unreal_get_recent_log).',
     parameters: {
@@ -2824,7 +2870,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_save_current_level',
     description: 'Save the current Level. Fails while the editor refuses (dirty state, PIE running, source control); the reason is logged by EditorAutomation.',
     parameters: {},
@@ -2840,7 +2886,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_blueprint_graphs',
     description: 'List the editor graphs of a Blueprint asset (event graph, function graphs, …) through the CallFunction dispatcher. Pass a GraphObjectPath to unreal_get_graph_nodes / unreal_add_*_node.',
     parameters: {
@@ -2868,7 +2914,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_graph_nodes',
     description:
       'List the nodes of an editor graph through the CallFunction dispatcher: object path, class, title and position, plus semantic fields — memberName (referenced function/variable/event/component), graphObjectPath (graph the node belongs to), targetClassPath (owner class of the referenced function or delegate), delegateName (component-bound event delegate) and subGraphObjectPath (macro/collapsed sub-graph). Set recursive=true to also include every collapsed sub-graph reachable from this graph.',
@@ -2908,7 +2954,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_convert_blueprint_to_typescript',
     description:
       'Convert a whole regular Blueprint (K2) to compact TypeScript-like pseudocode as one class: every supported ubergraph page and function graph is merged into the same class, instead of rendering only its EventGraph. Supports event/function entries, exec chains, Branch, Sequence, Switch, loop macros, function calls, variables, delegates, Select, Cast, Make/BreakStruct, GetArrayItem, CreateWidget/SpawnActor and literals; unsupported nodes become comments. Animation and material graphs are skipped. Returns nodeCount, lineCount and the rendered text.',
@@ -2961,7 +3007,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_blueprint_graph_structure',
     description:
       'Return the full graph structure of one Blueprint as a JSON model for converters running outside the editor: all ubergraph pages and function graphs, nodes, pins, links, function signatures, variable scope, macro and struct metadata. This is the bulk data source for the TypeScript converter; use unreal_convert_blueprint_to_typescript when you only want the converted code.',
@@ -3033,7 +3079,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_node_pins',
     description:
       'List the pins of an editor graph node through the CallFunction dispatcher: name, direction, Type text, default value, linked flag, LinkedPinIds (pin-id graph edges) plus category (exec/bool/object/struct/...), typeName (concrete struct/object Type), defaultObjectPath (object-reference default) and connections (linked pins as "NodeGuid::PinName").',
@@ -3070,7 +3116,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_call_function_node',
     description: 'Add a function-call node to a graph. Returns the new node object path; an empty path (tool error) means the editor refused — call unreal_get_recent_log for the reason.',
     parameters: {
@@ -3104,7 +3150,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_event_node',
     description: 'Add an event node to a graph (e.g. ReceiveBeginPlay / ReceiveTick). Returns the new node object path; an empty path (tool error) means the editor refused.',
     parameters: {
@@ -3136,7 +3182,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_component_bound_event_node',
     description: 'Add a component-bound event node (for example a widget Button OnClicked) to a graph. WidgetName must be a component/widget variable of the owning Blueprint (bIsVariable=true, compiled). Returns the new node object path.',
     parameters: {
@@ -3166,7 +3212,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_branch_node',
     description: 'Add a Branch (if/then/else) node to a graph. Pins: condition (bool input), execute (exec input), true/false (exec outputs). Returns the new node object path.',
     parameters: {
@@ -3196,7 +3242,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_variable_get_node',
     description: 'Add a variable-get node for a Blueprint member (or widget) variable. Returns the new node object path.',
     parameters: {
@@ -3224,7 +3270,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_variable_set_node',
     description: 'Add a variable-set node for a Blueprint member (or widget) variable. Returns the new node object path.',
     parameters: {
@@ -3252,7 +3298,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_blueprint_variable',
     description: 'Add one Blueprint member variable. typeString uses the Type grammar primitive kinds (double, float, int32, int64, bool, string, name, byte) or array types such as int32[]. Compile the Blueprint afterwards.',
     parameters: {
@@ -3282,7 +3328,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_connect_pins',
     description: 'Connect an output pin to an input pin. Returns success; a false result (tool error) means a pin was missing or the schema rejected the connection — unreal_get_node_pins reads the pins, unreal_get_recent_log reads the reason.',
     parameters: {
@@ -3314,7 +3360,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_pin_default_value',
     description: 'Set one input pin default value (text form: "1.0", "true", "Cube").',
     parameters: {
@@ -3344,7 +3390,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_pin_default_object',
     description: 'Set one input object-reference pin default object by object path.',
     parameters: {
@@ -3374,7 +3420,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_node_position',
     description: 'Move one graph node to an editor position.',
     parameters: {
@@ -3404,7 +3450,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_remove_graph_node',
     description: 'Remove one node from its graph.',
     parameters: {
@@ -3423,7 +3469,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_remove_graph_nodes_by_class',
     description: 'Remove every node of one class from a graph (for example all K2Node_CallFunction nodes). Returns the number of removed nodes.',
     parameters: {
@@ -3447,7 +3493,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
       })
     },
   }))
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_list_assets',
     description: 'List assets under a content directory, optionally recursive and class-filtered.',
     parameters: {
@@ -3470,7 +3516,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_list_folders',
     description: 'List child folders under a content directory.',
     parameters: {
@@ -3491,7 +3537,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_asset_info',
     description: 'Get one asset registry entry: object path, package path, name and class.',
     parameters: {
@@ -3510,7 +3556,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_does_asset_exist',
     description: 'Whether one asset exists in the asset registry.',
     parameters: {
@@ -3529,7 +3575,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_load_asset',
     description: 'Load one asset and hold a strong reference in the asset cache.',
     parameters: {
@@ -3548,7 +3594,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_unload_asset',
     description: 'Release the asset cache strong reference. Does not force GC.',
     parameters: {
@@ -3569,7 +3615,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
 
   // ----- DataTable rows (asset-level row reads and writes) -----
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_datatable_info',
     description:
       'Describe one DataTable asset: its row struct (canonical Type and object path), how many rows it holds, up to 2048 row names, and whether its package has unsaved changes. Use the row struct Type with unreal_get_struct_info to learn the fields before writing a row.',
@@ -3604,7 +3650,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_datatable_row',
     description:
       'Read one DataTable row as JSON. The row struct decides the keys (on UE 5.8 the converter writes camelCase keys and enum names; a name field is a string, nested structs are objects). "found" is data: a missing row is not an error.',
@@ -3641,7 +3687,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_datatable_row',
     description:
       'Replace one existing DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields; enum fields accept a number or the entry name). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_add_datatable_row).',
@@ -3675,7 +3721,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_datatable_row',
     description:
       'Add one DataTable row from a JSON object (the whole row, keyed by the row struct\'s fields; enum fields accept a number or the entry name). Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row already exists (use unreal_set_datatable_row).',
@@ -3709,7 +3755,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_remove_datatable_row',
     description:
       'Remove one DataTable row. Marks the table\'s package dirty and refreshes an open DataTable editor; fails when the row does not exist (use unreal_get_datatable_info to list the row names).',
@@ -3734,7 +3780,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_datatable',
     description:
       'Create one DataTable asset. Without save the new asset stays unsaved in the content browser; pass rowStructType (a canonical struct Type or a struct object path) so rows can be written right away, or omit it to create a table without a row struct.',
@@ -3787,7 +3833,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_delete_datatable',
     description:
       'Delete one DataTable asset and its package (object path or package name). This is a destructive write: the asset is removed from disk, not just from memory.',
@@ -3816,7 +3862,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
 
   // ----- InsightCli (standalone .utrace analysis Program) -----
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_insight_status',
     description:
       'Locate the InsightCli console Program used by the insight tools: <Project>/Binaries/Win64/InsightCli.exe first, then <Engine>/Binaries/Win64/InsightCli.exe. Pass executable to point at a build that is not installed in either place.',
@@ -3934,7 +3980,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     return toJson(value) as Record<string, JsonValue>
   }
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_insight_info',
     description:
       'Read InsightCli trace/session metadata: action "summary" (session, trace and frame counts) or "channels" (enabled/known trace channels). Returns the CLI JSON.',
@@ -3962,7 +4008,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_insight_frames',
     description:
       'InsightCli frame analysis: action "summary", "slowest" (ranked frames) or "detail" (one frame with an optional thread breakdown). Returns the CLI JSON.',
@@ -4000,7 +4046,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_insight_query',
     description:
       'Run one arbitrary documented InsightCli command against a trace. args is the argument list after the trace path, e.g. ["cpu","top","--thread","GameThread","--limit","10"]. Groups: ' + INSIGHT_GROUPS.join(', ') + '. Use ["--help"] to print the CLI surface.',
@@ -4043,7 +4089,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
         description: `CLI option ${INSIGHT_OPTION_FLAGS[option]} (optional).`,
       }
     }
-    ctx.tools.register(defineTool({
+    registerTool(defineTool({
       name: toolName,
       description: `InsightCli ${spec.group}: ${spec.summary}. action is one of ${spec.actions.join(', ')}. Returns the CLI JSON envelope as json.`,
       parameters: {
@@ -4077,7 +4123,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('insight') })
   }
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_import_texture',
     description:
       'Import one texture file from disk into a /Game content directory through the engine asset import pipeline. Returns the imported asset object paths; extension selects the factory (PNG/TGA/JPG/EXR/...).',
@@ -4121,7 +4167,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_import_font',
     description:
       'Import one TTF/OTF font file and create a runtime UFont asset (FontFace + composite font) usable by UMG TextBlock fonts. Returns the Font asset path.',
@@ -4162,7 +4208,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_dirty_assets',
     description:
       'List every loaded asset package with unsaved changes (maps and content; transient packages are skipped). Call this before closing the editor or restarting the host, show the list to the user and ask whether to save; unreal_save_dirty_assets then saves without any dialog.',
@@ -4193,7 +4239,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
     },
   }))
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_save_dirty_assets',
     description:
       'Silently save unsaved asset packages (no save dialog). Pass assets (asset or package paths) to save specific ones, or omit it to save every currently dirty package. Call this only after the user confirmed saving.',
@@ -4240,7 +4286,7 @@ export function registerTools(ctx: Context, deps: ToolDeps): void {
       })
     },
   }))
-ctx.tools.register(defineTool({
+registerTool(defineTool({
     name: 'unreal_create_widget_blueprint',
     description: 'Create a WidgetBlueprint asset at AssetPath. ParentClassPath defaults to UUserWidget.',
     parameters: {
@@ -4268,7 +4314,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_root_widget',
     description: 'Add a root widget to an empty WidgetBlueprint.',
     parameters: {
@@ -4298,7 +4344,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_umg_widget_tree',
     description: 'List template UWidget object paths in a WidgetBlueprint. Nested UserWidgets are leaves.',
     parameters: {
@@ -4317,7 +4363,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_umg_widget_parent',
     description: 'Get the parent widget of a template UWidget.',
     parameters: {
@@ -4336,7 +4382,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_umg_widget_children',
     description: 'Get the direct children of a template UWidget.',
     parameters: {
@@ -4355,7 +4401,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_is_widget_variable',
     description: 'Whether a template widget is exposed as a variable of one Widget Blueprint (its name exists on the generated class). Requires the umg_editor group.',
     parameters: {
@@ -4380,7 +4426,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_user_widget_root',
     description: 'Get the root widget of the UserWidget that owns one widget (walking up outers), e.g. to go from a nested child back to its user-widget root. Requires the umg group.',
     parameters: {
@@ -4400,7 +4446,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_text_active_states',
     description:
       'Collect every UTextBlock inside one widget subtree with its current text and visual state: object path, text, ESlateVisibility display name, enabled and visible flags. Requires the umg group.',
@@ -4431,7 +4477,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_umg_widget_slot',
     description: 'Get the UPanelSlot object path of a template UWidget.',
     parameters: {
@@ -4450,7 +4496,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_umg_widget',
     description: 'Add a widget under a template parent. ChildIndex < 0 appends.',
     parameters: {
@@ -4482,7 +4528,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_remove_umg_widget',
     description: 'Remove one template widget from its WidgetBlueprint.',
     parameters: {
@@ -4501,7 +4547,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_wrap_umg_widget',
     description: 'Wrap one template widget in a new panel widget. The wrapped widget keeps its object identity; the wrapper takes its slot. Only concrete UPanelWidget subclasses are accepted, and the widget must be attached, the root, or named-slot content.',
     parameters: {
@@ -4531,7 +4577,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_replace_umg_widget',
     description: 'Replace one template widget with a new multi-child panel, preserving its slot and moving its existing children into the replacement. Rejects widgets exposed as variables or referenced by Blueprint property/animation bindings.',
     parameters: {
@@ -4561,7 +4607,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_animations',
     description: 'List the animations authored by a WidgetBlueprint: name, display label, playback range, track count and binding count.',
     parameters: {
@@ -4581,7 +4627,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_get_widget_animation_tracks',
     description: 'List the tracks and key counts inside one WidgetBlueprint animation.',
     parameters: {
@@ -4601,7 +4647,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_widget_animation',
     description: 'Create a WidgetBlueprint animation. StartTime/EndTime are seconds; the default display rate is 20 fps.',
     parameters: {
@@ -4635,7 +4681,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_delete_widget_animation',
     description: 'Delete one WidgetBlueprint animation.',
     parameters: {
@@ -4654,7 +4700,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_widget_animation_track',
     description: 'Add a scalar (float/double) property track for a widget in an animation, e.g. RenderOpacity.',
     parameters: {
@@ -4684,7 +4730,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_widget_animation_keyframe',
     description: 'Add a scalar keyframe to an animation. Creates the property track when it does not exist; Time is in seconds.',
     parameters: {
@@ -4723,7 +4769,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_widget_animation_material_track',
     description: 'Add a material scalar-parameter track to a WidgetBlueprint animation. The widget must have a material brush (Image/Button/Border).',
     parameters: {
@@ -4750,7 +4796,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_widget_animation_material_keyframe',
     description: 'Add a scalar key to a widget material-parameter track; creates the material track when it does not exist. Time is in seconds.',
     parameters: {
@@ -4783,7 +4829,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_material',
     description: 'Create an empty Material asset and return its object path.',
     parameters: {
@@ -4806,7 +4852,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_create_material_instance',
     description: 'Create a Material Instance Constant from a parent material.',
     parameters: {
@@ -4834,7 +4880,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_add_material_expression',
     description: 'Add one material expression node to a Material and return its object path.',
     parameters: {
@@ -4868,7 +4914,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_connect_material_expressions',
     description: 'Connect one material expression output to another expression input.',
     parameters: {
@@ -4898,7 +4944,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_connect_material_property',
     description: 'Connect a material expression output to a material property (EMaterialProperty numeric value, e.g. 0=Emissive, 1=Opacity, 2=OpacityMask).',
     parameters: {
@@ -4925,7 +4971,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_recompile_material',
     description: 'Recompile a Material and its dependent material instances.',
     parameters: {
@@ -4944,7 +4990,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('material_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_rename_umg_widget',
     description: 'Rename one template widget and return its new object path.',
     parameters: {
@@ -4972,7 +5018,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_reparent_umg_widget',
     description: 'Move a template widget under another parent. ChildIndex < 0 appends.',
     parameters: {
@@ -4995,7 +5041,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_umg_widget_property',
     description: 'Set one template UWidget property from nested JSON. Marks the Blueprint dirty.',
     parameters: {
@@ -5018,7 +5064,7 @@ ctx.tools.register(defineTool({
     },
   }), { when: ({ agent }) => groupsFor(agent?.id === undefined ? undefined : String(agent.id)).has('umg_editor') })
 
-  ctx.tools.register(defineTool({
+  registerTool(defineTool({
     name: 'unreal_set_umg_widget_slot_property',
     description: 'Set one template UPanelSlot property from nested JSON. Marks the Blueprint dirty.',
     parameters: {
@@ -5134,7 +5180,7 @@ async function invokeEditorAutomation(
   const envelope = asAutomationEnvelope(rawPayload)
   if (envelope !== undefined && !envelope.success) {
     throw new KitError(
-      `editorautomation/${functionName}Failed`,
+      `editorautomation/${envelopeErrorCodeName(functionName, envelope)}`,
       envelope.errorMessage === '' ? `${functionName} failed (input error ${envelope.errorCode}).` : envelope.errorMessage,
       {
         functionName,
@@ -5156,6 +5202,16 @@ async function invokeEditorAutomation(
 }
 
 /** Read an FEditorAutomationResult envelope out of one nested-JSON payload. */
+/** The kit error-code name for an envelope failure, falling back to `<Function>Failed`. */
+function envelopeErrorCodeName(functionName: string, envelope: EditorAutomationEnvelope): string {
+  const numeric = Number(envelope.errorCode)
+  if (Number.isFinite(numeric) && numeric !== 0) {
+    const mapped = kitErrorCodeName(functionName, numeric)
+    if (mapped !== `error-${numeric}`) return mapped
+  }
+  return `${functionName}Failed`
+}
+
 function asAutomationEnvelope(payload: JsonValue): EditorAutomationEnvelope | undefined {
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined
   const record = payload as Record<string, JsonValue>

@@ -15,7 +15,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -232,6 +232,15 @@ export function makeFixture(tag: string, locale: 'en' | 'zh' = 'en'): Fixture {
  *
  * @returns the workspace id written into the registry.
  */
+/** The `@deepseek-ai` package directory of the DSH install the command runs. */
+function hostPeerDir(dsh: DshCommand): string | undefined {
+  const entry = dsh.prefix[0]
+  if (entry === undefined || !/\.(js|mjs|cjs)$/i.test(entry)) return undefined
+  // <install>/node_modules/@deepseek-ai/dsh/lib/bin.js -> <install>/node_modules/@deepseek-ai
+  const candidate = resolve(dirname(entry), '..', '..', '..')
+  return existsSync(join(candidate, 'dsh-tools', 'package.json')) ? candidate : undefined
+}
+
 export async function bootstrapHome(dsh: DshCommand, fixture: Fixture): Promise<string> {
   const first = await startHost(dsh, fixture.home, fixture.workspace, fixture.logFile)
   await stopHost(first.proc)
@@ -240,6 +249,10 @@ export async function bootstrapHome(dsh: DshCommand, fixture: Fixture): Promise<
   if (!existsSync(join(profile, 'package.json'))) {
     throw new Error(`dsh web did not create a profile at ${profile}:\n${tail(fixture.logFile)}`)
   }
+  // DSH 0.2 reads <home>/settings.yaml; 0.3 migrates the settings document from
+  // the profile's own home, so mirror the fixture's locale there too.
+  const homeSettings = join(fixture.home, 'settings.yaml')
+  if (existsSync(homeSettings)) writeFileSync(join(profile, 'settings.yaml'), readFileSync(homeSettings, 'utf8'))
   const packageFile = join(profile, 'package.json')
   const manifest = JSON.parse(readFileSync(packageFile, 'utf8')) as {
     dependencies: Record<string, string>
@@ -249,9 +262,28 @@ export async function bootstrapHome(dsh: DshCommand, fixture: Fixture): Promise<
   manifest.dependencies[PACKAGE_NAME] = `file:${repoRoot}`
   writeFileSync(packageFile, `${JSON.stringify(manifest, null, 2)}\n`)
 
-  mkdirSync(join(profile, 'node_modules'), { recursive: true })
-  const link = join(profile, 'node_modules', PACKAGE_NAME)
-  if (!existsSync(link)) symlinkSync(repoRoot, link, 'junction')
+  const modules = join(profile, 'node_modules')
+  mkdirSync(modules, { recursive: true })
+  // Install the built package into the throwaway profile (the published file
+  // set, not a junction to the checkout): the host's peer packages sit beside
+  // it in node_modules, so the SAME build can be exercised against any DSH.
+  const link = join(modules, PACKAGE_NAME)
+  rmSync(link, { recursive: true, force: true })
+  mkdirSync(join(link, 'lib'), { recursive: true })
+  cpSync(join(repoRoot, 'lib'), join(link, 'lib'), { recursive: true })
+  cpSync(join(repoRoot, 'package.json'), join(link, 'package.json'))
+  for (const extra of ['cordis.patch.yml']) {
+    if (existsSync(join(repoRoot, extra))) cpSync(join(repoRoot, extra), join(link, extra))
+  }
+  // Provide the selected DSH release's @deepseek-ai packages to the plugin.
+  const peers = hostPeerDir(dsh)
+  if (peers !== undefined) {
+    mkdirSync(join(modules, '@deepseek-ai'), { recursive: true })
+    for (const name of readdirSync(peers)) {
+      const target = join(modules, '@deepseek-ai', name)
+      if (!existsSync(target)) symlinkSync(join(peers, name), target, 'junction')
+    }
+  }
 
   const workspaceId = randomUUID()
   const registryFile = join(fixture.home, 'storages', 'workspace.json')
@@ -347,6 +379,7 @@ export function newestMtime(dir: string): number {
  *
  * @param home - the throwaway `DSH_HOME`.
  * @param sessionId - the session the rows belong to.
+ * @param projectDir - the connected editor's project, which history is scoped to.
  * @param count - how many rows to write.
  * @param oldestOffsetMs - how long before now the oldest row happened.
  * @param gapMs - spacing between consecutive rows.
@@ -355,6 +388,7 @@ export function newestMtime(dir: string): number {
 export function seedHistoryRows(
   home: string,
   sessionId: string,
+  projectDir: string,
   count: number,
   oldestOffsetMs: number,
   gapMs: number,
@@ -370,6 +404,7 @@ export function seedHistoryRows(
       id,
       time: now - oldestOffsetMs + index * gapMs,
       sessionId,
+      projectDir,
       tool: 'unreal_get_property_value',
       ok: true,
       durationMs: 10,
@@ -403,8 +438,9 @@ export function seedHistoryRows(
  *
  * @param home - the throwaway `DSH_HOME`.
  * @param sessionId - the session the seeded row belongs to.
+ * @param projectDir - the connected editor's project, which history is scoped to.
  */
-export function seedLegacyHistory(home: string, sessionId: string): void {
+export function seedLegacyHistory(home: string, sessionId: string, projectDir: string): void {
   const dir = join(home, 'storages', 'dsh_unreal', 'operations')
   mkdirSync(dir, { recursive: true })
   const record = {
@@ -412,6 +448,9 @@ export function seedLegacyHistory(home: string, sessionId: string): void {
     id: 'seed-legacy-e2e-1',
     time: Date.now() - 3_600_000,
     sessionId,
+    // History only lists the connected project's records; this old-schema row
+    // is stamped with the stand-in editor's project so the legacy card still renders.
+    projectDir,
     tool: 'unreal_get_property_value',
     ok: true,
     durationMs: 9,

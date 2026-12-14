@@ -110,11 +110,11 @@ export async function bootSession(options: BootOptions): Promise<BootedSession |
   claimSession(fixture, workspaceId, SESSION_ID)
   // A row written before typed Details existed, so the browser spec can prove
   // the old-record fallback against a real load.
-  seedLegacyHistory(fixture.home, SESSION_ID)
+  seedLegacyHistory(fixture.home, SESSION_ID, fixture.workspace)
   // Optional bulk older rows: a panel that opened on everything at once could
   // not prove it narrows the first read and widens it on demand.
   if (options.seedRows !== undefined && options.seedRows > 0) {
-    seedHistoryRows(fixture.home, SESSION_ID, options.seedRows, 3 * 60 * 60 * 1000, options.seedGapMs ?? 60 * 1000)
+    seedHistoryRows(fixture.home, SESSION_ID, fixture.workspace, options.seedRows, 3 * 60 * 60 * 1000, options.seedGapMs ?? 60 * 1000)
   }
 
   // The stand-in Remote Control endpoint lives in the fixture plugin, inside the

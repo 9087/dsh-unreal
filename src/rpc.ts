@@ -212,23 +212,27 @@ export function buildSnapshot(
   const limit = Math.min(numberField(payload, 'limit', deps.config.historyLimit), 500)
   const sessionId = stringField(payload, 'sessionId')
 
+  // Read the whole session window before filtering: project scoping happens
+  // after the store read, so limiting first could hide rows and make `retained`
+  // undercount, which stops the panel from paging older cards in.
   const allOperations = sessionId === undefined
     ? []
-    : deps.store.operationsMatching({ sessionId, limit })
+    : deps.store.operationsMatching({ sessionId, limit: Math.max(limit, 500) })
   // History belongs to the project the linked editor has open (and to no
   // project while no editor answers): records stamped with another project, or
   // from before records carried a project, are not shown.
   const connected = editor !== null
   const projectDir = editor?.projectDir
-  const operations = !connected
+  const visible = !connected
     ? []
     : allOperations.filter(operation => projectDir !== undefined && projectDir !== '' && operation.projectDir === projectDir)
+  const operations = visible.slice(0, limit)
 
   return {
     sessionId: sessionId ?? null,
     connected,
     operations,
-    retained: sessionId === undefined ? 0 : operations.length,
+    retained: visible.length,
     totalRetained: deps.store.operationCount,
     sessions: [],
     baseUrl: deps.config.baseUrl,

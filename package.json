@@ -4,8 +4,7 @@
   "description": "DeepSeek Harness plugin: drive the Unreal EditorAutomation plugin through Remote Control, with a per-session durable call history in the right sidebar",
   "packageManager": "pnpm@11.22.0",
   "engines": {
-    "node": ">=24.0",
-    "dsh": "^0.2.2-rc.1"
+    "node": ">=24.0"
   },
   "author": "Wu Zhiwei",
   "repository": {
@@ -60,23 +59,11 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-storage-domain": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-util-values": "^0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/cordis": ">=4.1.0 <5",
+    "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0",
     "react": "^18.2.0"
   },
   "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-tools": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-util-values": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-storage-domain": {
-      "optional": true
-    },
     "@deepseek-ai/schemastery": {
       "optional": true
     },

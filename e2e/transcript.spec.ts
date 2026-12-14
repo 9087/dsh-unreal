@@ -74,7 +74,7 @@ test('a transcript card shows the same title, Parameters and Returns as the side
   const { page } = session
   const callId = 'e2e-call-instance'
 
-  await expect(transcriptTitle(page, callId)).toHaveText('Call Cube_1.GetDisplayName')
+  await expect(transcriptTitle(page, callId)).toHaveText('Call GetDisplayName: Cube_1')
   const tCard = transcriptCard(page, callId)
   const sCard = rowForCall(page, callId)
   await expect(tCard.locator('[data-unreal-section="inputs"]')).toBeVisible()
@@ -99,12 +99,12 @@ test('a failed transcript card turns its title red and shows the short error lin
   const { page } = session
   const callId = 'e2e-enum-failed'
   const title = transcriptTitle(page, callId)
-  await expect(title).toHaveText('Get Bogus enum info')
+  await expect(title).toHaveText('Get Enum Info for Bogus')
   await expect(title).toHaveAttribute('data-unreal-title-tone', 'failed')
   await expect(title).toHaveCSS('color', 'rgb(208, 80, 63)')
   const line = transcriptCard(page, callId).locator('[data-unreal-error-line]')
   await expect(line).toBeVisible()
-  await expect(line).toHaveText(/No enum named that Type exists\./)
+  await expect(line).toContainText('No enum named that Type exists.')
   await expect(line).not.toContainText('ErrorCode')
 })
 
@@ -123,9 +123,9 @@ test('the Raw data block opens from the transcript card menu', async () => {
   expect(text).toContain('enum(/Script/Engine.ECollisionEnabled)')
   expect(text).toContain('unreal_get_enum_info')
 
-  // Toggling the radio item again hides it: one menu, one block.
+  // Raw is a radio view now: switching back to Details closes it, one menu one block.
   await trigger.click()
-  await page.locator('[data-unreal-menu-raw]').first().click()
+  await page.locator('[data-unreal-menu-details]').first().click()
   await expect(card.locator('[data-unreal-raw]')).toHaveCount(0)
 })
 
@@ -134,12 +134,12 @@ test('the sidebar panel is unchanged and still works beside the transcript', asy
   const { page } = session
   await expect(panel(page)).toBeVisible()
   await expect(rows(page)).toHaveCount(EXPECTED_CALLS.length + 1)
-  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Get Bogus enum info')
-  await expect(cardTitle(page, 'e2e-read')).toHaveText('Read Cube_1.RelativeLocation')
+  await expect(rows(page).first().locator('[data-unreal-title]')).toHaveText('Get bHidden: Cube_1')
+  await expect(cardTitle(page, 'e2e-read')).toHaveText('Get RelativeLocation: Cube_1')
   const raw = await openRawData(page, 'e2e-read')
   await expect(raw).toContainText('unreal_get_property_value')
   await rowForCall(page, 'e2e-read').locator('[data-unreal-card-menu]').click()
-  await page.locator('[data-unreal-menu-raw]').first().click()
+  await page.locator('[data-unreal-menu-details]').first().click()
   await expect(rowForCall(page, 'e2e-read').locator('[data-unreal-raw]')).toHaveCount(0)
 })
 
@@ -151,7 +151,7 @@ test('the transcript survives a reload and still draws the cards', async () => {
   await openHistoryPanel(page)
   await openTranscriptTools(page)
   await expect(transcriptCards(page)).toHaveCount(EXPECTED_CALLS.length)
-  await expect(transcriptTitle(page, 'e2e-call-instance')).toHaveText('Call Cube_1.GetDisplayName')
+  await expect(transcriptTitle(page, 'e2e-call-instance')).toHaveText('Call GetDisplayName: Cube_1')
   await expect(transcriptTitle(page, 'e2e-enum-failed')).toHaveCSS('color', 'rgb(208, 80, 63)')
 })
 

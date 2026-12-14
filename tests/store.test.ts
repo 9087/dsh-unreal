@@ -268,7 +268,8 @@ describe('history channel snapshot', () => {
     const snapshot = buildSnapshot({ store, config: config(), now: () => 1 }, { sessionId: 'current', limit: 1 }, EDITOR)
     assert.equal(snapshot.operations.length, 1)
     assert.equal(snapshot.operations[0]!.id, 'current-2')
-    assert.equal(snapshot.retained, 1)
+    // `retained` is the whole visible window; the page itself is bounded by limit.
+    assert.equal(snapshot.retained, 2)
   })
 
   it('ignores an unreadable payload instead of throwing', () => {

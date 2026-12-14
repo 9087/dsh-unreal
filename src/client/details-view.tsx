@@ -1682,6 +1682,7 @@ function InfoTable(props: { readonly table: InfoTableData }): ReactNode {
           key={`info-${String(index)}`}
           className={css.fieldRow}
           data-unreal-info-row
+          {...(cells[0]?.text === undefined || cells[0].text === '' ? {} : { 'data-unreal-field-name': cells[0].text })}
         >
           {cells.map((cell, cellIndex) => {
             const localized = cell.displayKey === undefined ? undefined : names.get(cell.displayKey)

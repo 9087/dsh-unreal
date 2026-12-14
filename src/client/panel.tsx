@@ -381,10 +381,10 @@ export function OperationCard(props: {
           // The full identity stays one hover away; the title itself is short.
           title={operation.objectPath ?? operation.targetType}
         >
-          {title}{' '}
-          <span className={css.cardTime} data-unreal-time title={new Date(operation.time).toLocaleString()}>
-            {formatClock(operation.time, now)}
-          </span>
+          {title}
+        </span>
+        <span className={css.cardTime} data-unreal-time title={new Date(operation.time).toLocaleString()}>
+          {formatClock(operation.time, now)}
         </span>
         {operation.cached === true && (
           <span className={css.badge} data-unreal-cached title={tr('row.cached')}>{tr('row.cached')}</span>

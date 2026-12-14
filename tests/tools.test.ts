@@ -417,12 +417,12 @@ describe('tool calls and their history rows', () => {
 
     const error = await rejection(invoke('unreal_get_enum_info', { type: 'enum(/Script/Bogus)' }))
 
-    assert.equal(error.code, 'editorautomation/GetEnumInfoFailed')
+    assert.equal(error.code, 'editorautomation/enum-not-found')
     assert.match(error.message, /No enum named that\./)
     assert.match(error.message, /Hint: Pass enum\(\/Script/)
     const row = store.records[0]!
     assert.equal(row.ok, false)
-    assert.equal(row.errorCode, 'editorautomation/GetEnumInfoFailed')
+    assert.equal(row.errorCode, 'editorautomation/enum-not-found')
     // The target is recorded even though the call failed.
     assert.equal(row.targetType, 'enum(/Script/Bogus)')
   })
@@ -530,13 +530,13 @@ describe('tool calls and their history rows', () => {
     assert.equal(row.resultSummary, 'class StaticMeshComponent')
   })
 
-  it('unreal_get_object_class reports an unknown object as editorautomation/GetObjectClassFailed', async () => {
+  it('unreal_get_object_class reports an unknown object as editorautomation/object-not-found', async () => {
     mount([result({ ErrorCode: 2, ErrorMessage: 'No object.', Hint: 'Use a loaded selection.' })])
     const error = await rejection(invoke('unreal_get_object_class', { objectPath: '/Game/Missing.Missing' }))
-    assert.equal(error.code, 'editorautomation/GetObjectClassFailed')
+    assert.equal(error.code, 'editorautomation/object-not-found')
     const row = store.records[0]!
     assert.equal(row.ok, false)
-    assert.equal(row.errorCode, 'editorautomation/GetObjectClassFailed')
+    assert.equal(row.errorCode, 'editorautomation/object-not-found')
     assert.equal(row.objectPath, '/Game/Missing.Missing')
   })
 

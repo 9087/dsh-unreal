@@ -73,14 +73,14 @@ describe('actionTitle (English)', () => {
         tool: 'unreal_get_enum_info',
         targetType: 'enum(/Script/Engine.ECollisionEnabled)',
       }), tr),
-      'Get Enum Info for /Script/Engine.ECollisionEnabled',
+      'Get Enum Info for ECollisionEnabled',
     )
     assert.equal(
       actionTitle(operation({
         tool: 'unreal_get_enum_info',
         params: { type: 'enum(/Script/Engine.ECollisionEnabled)' },
       }), tr),
-      'Get Enum Info for /Script/Engine.ECollisionEnabled',
+      'Get Enum Info for ECollisionEnabled',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_struct_info', targetType: 'struct(/Script/CoreUObject.Vector)' }), tr),
@@ -117,15 +117,15 @@ describe('actionTitle (English)', () => {
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_value', objectPath: CUBE, propertyPath: 'RelativeLocation' }), tr),
-      'Get RelativeLocation: /Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      'Get RelativeLocation: Cube_1',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_set_property_value', objectPath: CUBE, propertyPath: 'RelativeLocation' }), tr),
-      'Set RelativeLocation: /Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      'Set RelativeLocation: Cube_1',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_call_function', objectPath: CUBE, functionName: 'GetDisplayName' }), tr),
-      'Call GetDisplayName: /Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      'Call GetDisplayName: Cube_1',
     )
   })
 
@@ -135,7 +135,7 @@ describe('actionTitle (English)', () => {
         tool: 'unreal_get_property_value',
         params: { objectPath: CUBE, propertyPath: 'RelativeLocation.Z' },
       }), tr),
-      'Get RelativeLocation.Z: /Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      'Get RelativeLocation.Z: Cube_1',
     )
     assert.equal(
       actionTitle(operation({
@@ -281,7 +281,7 @@ describe('actionTitle (Chinese, exact strings)', () => {
         tool: 'unreal_get_enum_info',
         targetType: 'enum(/Script/Engine.ECollisionEnabled)',
       }), tr),
-      '获取 /Script/Engine.ECollisionEnabled 的枚举信息',
+      '获取 ECollisionEnabled 的枚举信息',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_struct_info', targetType: 'struct(/Script/CoreUObject.Vector)' }), tr),
@@ -318,15 +318,15 @@ describe('actionTitle (Chinese, exact strings)', () => {
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_get_property_value', objectPath: CUBE, propertyPath: 'RelativeLocation' }), tr),
-      '获取 RelativeLocation 属性：/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      '获取 RelativeLocation 属性：Cube_1',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_set_property_value', objectPath: CUBE, propertyPath: 'RelativeLocation' }), tr),
-      '设置 RelativeLocation 属性：/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      '设置 RelativeLocation 属性：Cube_1',
     )
     assert.equal(
       actionTitle(operation({ tool: 'unreal_call_function', objectPath: CUBE, functionName: 'GetDisplayName' }), tr),
-      '调用 GetDisplayName 函数：/Game/Maps/Demo.Demo:PersistentLevel.Cube_1',
+      '调用 GetDisplayName 函数：Cube_1',
     )
   })
 })

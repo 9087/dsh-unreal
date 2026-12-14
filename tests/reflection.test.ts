@@ -204,7 +204,7 @@ describe('ReflectionService failure handling', () => {
 
     await assert.rejects(reflection.enumInfo('enum(/Script/Bogus)'), (error: unknown) => {
       assert.ok(error instanceof KitError)
-      assert.equal(error.code, 'editorautomation/GetEnumInfoFailed')
+      assert.equal(error.code, 'editorautomation/enum-not-found')
       return true
     })
     const retried = await reflection.enumInfo('enum(/Script/Bogus)')
